@@ -12,6 +12,9 @@ const fake = vi.hoisted(() => {
     downloads,
     offscreenOpen: false,
     sendMessage: vi.fn<(message: Message) => Promise<unknown>>(),
+    /** Resolves the pending attachToOpenTabs() call. */
+    finishAttaching: undefined as (() => void) | undefined,
+    attachToOpenTabs: vi.fn<() => Promise<unknown[]>>(),
   };
 });
 
@@ -44,6 +47,7 @@ vi.mock("wxt/browser", () => ({
 }));
 vi.mock("../messages", () => ({ sendMessage: (message: Message) => fake.sendMessage(message) }));
 vi.mock("./badge", () => ({ showBadge: async () => undefined }));
+vi.mock("./content-scripts", () => ({ attachToOpenTabs: () => fake.attachToOpenTabs() }));
 vi.mock("./offscreen-document", () => ({
   hasOffscreenDocument: async () => fake.offscreenOpen,
   ensureOffscreenDocument: async () => {
@@ -82,6 +86,8 @@ beforeEach(() => {
   fake.downloads.clear();
   fake.offscreenOpen = false;
   fake.sendMessage.mockReset();
+  fake.attachToOpenTabs.mockReset();
+  fake.attachToOpenTabs.mockResolvedValue([]);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -134,6 +140,32 @@ describe("stopRecording", () => {
 });
 
 describe("startRecording", () => {
+  it("reports recording only after every local tab was attached", async () => {
+    fake.sendMessage.mockResolvedValue({ ok: true, t0: T0 });
+    fake.attachToOpenTabs.mockImplementation(
+      () => new Promise((resolve) => (fake.finishAttaching = () => resolve([{ status: "attached" }]))),
+    );
+
+    const result = commands.startRecording();
+    await vi.waitFor(() => expect(fake.sendMessage).toHaveBeenCalledWith({ to: "offscreen", type: "recorder-start" }));
+    // Attaching started with the recorder, not after it, and the recorder is already running.
+    expect(fake.attachToOpenTabs).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(state().status).toBe("starting");
+
+    fake.finishAttaching?.();
+    expect(await result).toEqual({ ok: true });
+    expect(state()).toEqual({ status: "recording", t0: T0 });
+  });
+
+  it("records even when some tabs could not be attached", async () => {
+    fake.sendMessage.mockResolvedValue({ ok: true, t0: T0 });
+    fake.attachToOpenTabs.mockResolvedValue([{ status: "unavailable", error: "Frame with ID 0 is showing error page" }]);
+
+    expect(await commands.startRecording()).toEqual({ ok: true });
+    expect(state().status).toBe("recording");
+  });
+
   it("does not stay in 'starting' when the recorder never answers", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     fake.sendMessage.mockImplementation(() => new Promise(() => undefined));

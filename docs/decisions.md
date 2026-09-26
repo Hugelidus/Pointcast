@@ -157,6 +157,18 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 - **Events survive bad audio.** If the browser cannot decode the recording, the events are still saved, and the raw recording is saved as `audio.webm` together with the ffmpeg command to convert it.
 - **Session ids are unique.** The service worker chooses the id and adds `-2`, `-3`… when the downloads history already has that folder (two sessions started in the same second).
 
+*Note 2026-09-26 (content scripts in tabs that were already open).*
+- **The bug.** A real 48.8 s recording saved its audio, but `session.json` had `"events": []`, and every Alt+click ran the app's action. Chrome injects manifest content scripts only into pages loaded *after* the extension is installed, updated, reloaded or re-enabled. A tab that was already open has no content script, or an orphaned copy from the old instance that can no longer reach the extension. Nothing in the extension injected one, and nothing told the user. The e2e suite missed it because it always opened pages after the extension had loaded.
+- **The rule.** Every open tab on a local dev host (`LOCAL_HOST_MATCHES`) gets a live content script at three moments:
+  - on `runtime.onInstalled` (install, update, reload, and every `wxt dev` rebuild);
+  - before a recording is reported as started (this covers disable + enable, which fires no install event);
+  - when the popup opens on a tab.
+
+  The service worker pings the tab with `tabs.sendMessage` (the `content` target in `messages.ts`). No answer ("Receiving end does not exist") means no live script, so it injects the built content script with `scripting.executeScript` (new `scripting` permission). Other hosts are never touched (D8). A tab that cannot be scripted (a Chrome error page, or a tab stuck for 2 s, e.g. paused in the debugger) is skipped and never fails the recording.
+- **One copy per page.** Every WXT content script announces itself with a DOM event when it starts, and older copies stop on it. This works across the separate isolated world Chrome gives a reloaded extension. So the newest copy always wins, whether the old one is an orphan or a duplicate from the same instance, and it releases the page (no stale REC badge, Alt+click back to the app). For that reason there is no "already loaded" flag in the content script: WXT announces the new copy before `main()` runs, so a copy that refused to start would leave the page with no live copy at all. Duplicates are avoided on the injecting side instead: the service worker injects only where no copy answers, and one attach per tab runs at a time.
+- **The popup shows the active tab's status**: captured, not a local dev host (remote site, `file://`), or could not attach (with the reason). While recording, "not captured" is shown as an error, so a silent 0-event recording cannot go unnoticed.
+- Verified by `e2e/extension-reload.spec.ts`, which fails without this change, and `e2e/tab-status.spec.ts`.
+
 ## D7. Pointing gesture
 
 - **Alt+click points without executing**: the click is cancelled in the capture phase (`preventDefault` + `stopPropagation`), so pointing at "Delete" does not delete. Same convention as MCP Pointer. Must be verified to also cancel Chrome's Alt+click-to-download on links.

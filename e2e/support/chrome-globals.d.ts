@@ -21,5 +21,12 @@ declare namespace chrome {
   }
   namespace runtime {
     function sendMessage(message: unknown): Promise<unknown>;
+    function reload(): void;
+  }
+  namespace tabs {
+    interface Tab {
+      id?: number;
+    }
+    function query(query: object): Promise<Tab[]>;
   }
 }

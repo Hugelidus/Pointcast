@@ -7,6 +7,7 @@ import {
   startRecording,
   stopRecording,
 } from "../background/commands";
+import { attachToOpenTabs, attachToTab } from "../background/content-scripts";
 import { listenFor } from "../messages";
 import { readState } from "../state-store";
 
@@ -36,7 +37,16 @@ export default defineBackground(() => {
       case "event-count":
         await recordEventCount(message.count);
         return null;
+      case "attach-tab":
+        return attachToTab(message.tabId);
     }
+  });
+
+  // Install, update and reload (including every `wxt dev` rebuild): pages that were already open
+  // have no live content script, because Chrome injects manifest scripts only into later page
+  // loads. Attach them now, so they are captured without a reload (D6, note 2026-09-26).
+  browser.runtime.onInstalled.addListener(() => {
+    void attachToOpenTabs();
   });
 
   browser.downloads.onChanged.addListener((delta) => {

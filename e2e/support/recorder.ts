@@ -75,6 +75,8 @@ export async function readSavedSession(extensionPage: Page, downloadsDir: string
  * Evaluates `expression` inside the pointcast content script's isolated world of `page`.
  * Playwright's page.evaluate only reaches the page's main world, so this goes through CDP:
  * the content script world is an execution context whose origin is the extension's.
+ * After an extension reload a page has two such worlds (the orphaned copy's and the new one's),
+ * and this picks the first: use it before reloading only (see extension-reload.spec.ts).
  */
 export async function evaluateInContentScript<T>(
   context: BrowserContext,

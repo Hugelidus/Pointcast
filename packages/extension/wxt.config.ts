@@ -12,7 +12,9 @@ export default defineConfig({
     // storage: state machine in chrome.storage.session (D6).
     // offscreen: the only long-lived context that can hold a MediaRecorder (D6).
     // downloads: the only way an extension can write files to disk (D6).
-    permissions: ["storage", "offscreen", "downloads"],
+    // scripting: inject the content script into local tabs that were open before the extension
+    // was installed or reloaded; Chrome only injects manifest scripts into later page loads (D6).
+    permissions: ["storage", "offscreen", "downloads", "scripting"],
     host_permissions: [...LOCAL_HOST_MATCHES],
     action: { default_title: "pointcast" },
   },

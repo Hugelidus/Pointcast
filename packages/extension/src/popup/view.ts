@@ -1,4 +1,6 @@
 import { SESSIONS_FOLDER } from "@pointcast/core";
+import { LOCAL_HOSTS } from "../hosts";
+import type { TabCapture } from "../messages";
 import type { RecorderState } from "../recorder-state";
 
 /** What the popup shows for a given state: pure, so it is unit-tested without a browser. */
@@ -40,4 +42,36 @@ export function formatElapsed(ms: number): string {
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
   return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+/** What the popup says about the active tab, so a recording that captures nothing never goes unnoticed. */
+export interface TabCaptureView {
+  text: string;
+  /**
+   * ok: the tab is captured. warning: it is not, but nothing is being recorded.
+   * error: it is not, while a recording is starting or running. muted: not known yet.
+   */
+  tone: "ok" | "warning" | "error" | "muted";
+}
+
+/** `capture` is undefined until the service worker has checked the tab. */
+export function tabCaptureView(capture: TabCapture | undefined, state: RecorderState): TabCaptureView {
+  if (!capture) return { text: "Checking this tab…", tone: "muted" };
+  const missed: TabCaptureView["tone"] = state.status === "recording" || state.status === "starting" ? "error" : "warning";
+  switch (capture.status) {
+    case "attached":
+      return state.status === "recording"
+        ? { text: "Capturing this tab.", tone: "ok" }
+        : { text: "This tab will be captured when you record.", tone: "ok" };
+    case "not-local":
+      return {
+        text: `This tab is not captured: pointcast only runs on local dev hosts (${LOCAL_HOSTS.join(", ")}), not on file:// pages or remote sites.`,
+        tone: missed,
+      };
+    case "unavailable":
+      return {
+        text: `This tab is not captured: pointcast could not attach to it (${capture.error}). Reload the page.`,
+        tone: missed,
+      };
+  }
 }

@@ -8,6 +8,8 @@
   --stop: #202124;
   --stop-fg: #ffffff;
   --error: #b3261e;
+  --ok: #188038;
+  --warning: #b06000;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -19,6 +21,8 @@
     --stop: #e8eaed;
     --stop-fg: #202124;
     --error: #f28b82;
+    --ok: #81c995;
+    --warning: #fdd663;
   }
 }
 
@@ -61,3 +65,18 @@ button:disabled { opacity: 0.5; cursor: default; }
 .message.error { color: var(--error); }
 
 .hint { margin: 0; font-size: 11px; color: var(--muted); }
+
+/* Whether the active tab is captured: a dot in the tone's color, then the text. */
+.tab-status { margin: 0; font-size: 12px; display: flex; gap: 6px; align-items: baseline; }
+.tab-status::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.tab-status[data-tone="muted"] { color: var(--muted); }
+.tab-status[data-tone="ok"] { color: var(--ok); }
+.tab-status[data-tone="warning"] { color: var(--warning); }
+.tab-status[data-tone="error"] { color: var(--error); font-weight: 600; }

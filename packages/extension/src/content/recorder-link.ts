@@ -24,11 +24,15 @@ export async function sendDraft(draft: CapturedEventDraft): Promise<CaptureEvent
 
 /**
  * Calls `onChange(true|false)` now (after asking the service worker) and whenever recording
- * starts or stops. Returns an unsubscribe function.
+ * starts or stops. Returns an unsubscribe function, after which `onChange` is never called,
+ * not even by an answer still on its way: a content script copy replaced by a newer one must
+ * not start capturing again.
  */
 export function followRecording(onChange: (recording: boolean) => void): () => void {
   let current: boolean | undefined;
+  let following = true;
   const apply = (state: RecorderState | undefined) => {
+    if (!following) return;
     const recording = state !== undefined && isRecording(state);
     if (recording === current) return;
     current = recording;
@@ -42,5 +46,9 @@ export function followRecording(onChange: (recording: boolean) => void): () => v
   // Asking the service worker (instead of reading storage directly) also wakes it up, which
   // runs its startup code that grants content scripts access to chrome.storage.session.
   sendMessage({ to: "background", type: "get-state" }).then(apply, () => apply(undefined));
-  return unsubscribe;
+  return () => {
+    // First, so late answers are ignored even if removing the listener throws (orphaned copy).
+    following = false;
+    unsubscribe();
+  };
 }

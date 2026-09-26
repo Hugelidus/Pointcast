@@ -48,7 +48,7 @@ Nothing is published yet, but the whole loop runs from this repository (Chrome a
 
 1. **Build and load the extension.** Run `pnpm install`, then `pnpm build`. In Chrome, open `chrome://extensions`, turn on *Developer mode*, choose *Load unpacked* and pick `packages/extension/.output/chrome-mv3`.
 2. **Open an app on a local host.** `pnpm playground` serves test pages on http://localhost:5500. pointcast only runs on `localhost`, `127.0.0.1`, `[::1]`, `*.localhost` and `*.test`, on any port.
-3. **Record.** Click the pointcast icon and press **Record**. The first time, a page asks for the microphone: allow it, then press Record again. Talk while you **Alt+click** things (the app does not react), click normally, or select text. Press **Stop**.
+3. **Record.** Click the pointcast icon and press **Record**. The first time, a page asks for the microphone: allow it, then press Record again. The popup says whether the current tab is captured; while recording it should read *Capturing this tab*. Talk while you **Alt+click** things (the app does not react), click normally, or select text. Press **Stop**.
 4. **Process.** The session is saved to `Downloads/pointcast/<session-id>/`. Then run:
 
    ```bash

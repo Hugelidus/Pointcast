@@ -4,6 +4,7 @@ import type { RecorderState } from "../recorder-state";
 import { formatSessionId, nextFreeSessionId } from "../session-id";
 import { readState, writeEventCount, writeState } from "../state-store";
 import { showBadge } from "./badge";
+import { attachToOpenTabs } from "./content-scripts";
 import { closeOffscreenDocument, ensureOffscreenDocument, hasOffscreenDocument } from "./offscreen-document";
 import { downloadsOutcome, sessionIdsInHistory, startSessionDownloads } from "./session-downloads";
 
@@ -58,6 +59,12 @@ export async function startRecording(): Promise<CommandResult> {
 
   await setState({ ...idle(state), status: "starting" });
   await writeEventCount(0);
+  // Every local tab gets a live content script before the recording is reported as started:
+  // a tab opened before the extension was (re)loaded would otherwise capture nothing (D6).
+  // Runs alongside the recorder start, so it normally adds no delay (at most ATTACH_TIMEOUT_MS,
+  // for a tab that cannot answer). It never rejects: a tab that cannot be attached does not
+  // stop the recording, and the popup shows the active tab's status.
+  const attaching = attachToOpenTabs();
   try {
     await ensureOffscreenDocument();
     const result = await withTimeout(sendMessage({ to: "offscreen", type: "recorder-start" }), START_TIMEOUT_MS, "start");
@@ -71,6 +78,7 @@ export async function startRecording(): Promise<CommandResult> {
       }
       return { ok: false, error: result.error };
     }
+    await attaching;
     await setState({ status: "recording", t0: result.t0 });
     return { ok: true };
   } catch (error) {

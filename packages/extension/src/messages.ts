@@ -1,14 +1,21 @@
 /**
  * Typed message protocol between the extension contexts.
  *
- *   popup ───────── start / stop ─────────────▶ service worker ── recorder-start / recorder-stop ──▶ offscreen
+ *   popup ───────── start / stop / attach-tab ─▶ service worker ── recorder-start / recorder-stop ──▶ offscreen
  *   content script ─ get-state ───────────────▶ service worker ◀── event-count ───────────────────── offscreen
  *   content script ─ capture-event (draft) ───────────────────────────────────────────────────────▶ offscreen
+ *   service worker ─ ping (one tab) ──────────▶ content script
  *
- * Every message is sent with chrome.runtime.sendMessage, which delivers it to ALL extension
- * pages and the service worker (never back to the sender). The `to` field says which context
- * must answer; every other listener ignores the message and, crucially, does not reply,
+ * Messages to the service worker and the offscreen document are sent with
+ * chrome.runtime.sendMessage (sendMessage), which delivers them to ALL extension pages and the
+ * service worker (never back to the sender, never to content scripts). The `to` field says which
+ * context must answer; every other listener ignores the message and, crucially, does not reply,
  * because the first reply wins.
+ *
+ * Messages to a content script are sent with chrome.tabs.sendMessage (sendToTab), which
+ * delivers them only to the content scripts of that tab. A tab with no live content script
+ * (never injected, or an orphaned copy from before an extension reload) rejects with
+ * "Receiving end does not exist": that is how the service worker detects one (D6).
  */
 import { browser } from "wxt/browser";
 import type { CapturedEventDraft } from "@pointcast/core";
@@ -22,7 +29,12 @@ export type BackgroundMessage =
   | { to: "background"; type: "stop" }
   | { to: "background"; type: "get-state" }
   /** Sent by the offscreen document after it accepts an event. */
-  | { to: "background"; type: "event-count"; count: number };
+  | { to: "background"; type: "event-count"; count: number }
+  /**
+   * Sent by the popup for the active tab: makes sure a live content script runs there when the
+   * tab is on a local dev host (injecting one if needed), and says whether the tab is captured.
+   */
+  | { to: "background"; type: "attach-tab"; tabId: number };
 
 export type OffscreenMessage =
   | { to: "offscreen"; type: "recorder-start" }
@@ -34,7 +46,12 @@ export type OffscreenMessage =
   | { to: "offscreen"; type: "recorder-stop"; extensionVersion: string; sessionId: string }
   | { to: "offscreen"; type: "capture-event"; draft: CapturedEventDraft };
 
-export type Message = BackgroundMessage | OffscreenMessage;
+/** Sent with chrome.tabs.sendMessage to the tab's top frame (sendToTab). */
+export type ContentMessage =
+  /** "Is a content script of this extension instance alive in this tab?" */
+  { to: "content"; type: "ping" };
+
+export type Message = BackgroundMessage | OffscreenMessage | ContentMessage;
 
 export type RecorderStartResult =
   | { ok: true; t0: number }
@@ -67,14 +84,25 @@ export type RecorderStopResult =
 /** `id` is the event id assigned by the recorder ("e1", ...). Rejected when not recording. */
 export type CaptureEventResult = { accepted: true; id: string } | { accepted: false };
 
+/** Whether pointcast can capture in a tab. */
+export type TabCapture =
+  /** A live content script runs in the tab: it follows the recording. */
+  | { status: "attached" }
+  /** Not a local dev host (a remote site, file://, chrome://...): pointcast never runs there (D8). */
+  | { status: "not-local" }
+  /** A local dev host, but no content script could be attached (e.g. an error page, a stuck tab). */
+  | { status: "unavailable"; error: string };
+
 interface ResponseByType {
   start: CommandResult;
   stop: CommandResult;
   "get-state": RecorderState;
   "event-count": null;
+  "attach-tab": TabCapture;
   "recorder-start": RecorderStartResult;
   "recorder-stop": RecorderStopResult;
   "capture-event": CaptureEventResult;
+  ping: { alive: true };
 }
 
 export type ResponseOf<M extends Message> = ResponseByType[M["type"]];
@@ -86,8 +114,16 @@ type MessageTo<T extends Target> = Extract<Message, { to: T }>;
  * Resolves to `undefined` when the receiver failed while handling the message; rejects when
  * nobody is listening (e.g. "Receiving end does not exist" if the offscreen document is gone).
  */
-export function sendMessage<M extends Message>(message: M): Promise<ResponseOf<M> | undefined> {
+export function sendMessage<M extends BackgroundMessage | OffscreenMessage>(message: M): Promise<ResponseOf<M> | undefined> {
   return browser.runtime.sendMessage(message) as Promise<ResponseOf<M> | undefined>;
+}
+
+/**
+ * Sends to the content script in the top frame of `tabId`. Rejects when the tab has no live
+ * content script ("Could not establish connection. Receiving end does not exist.").
+ */
+export function sendToTab<M extends ContentMessage>(tabId: number, message: M): Promise<ResponseOf<M> | undefined> {
+  return browser.tabs.sendMessage(tabId, message, { frameId: 0 }) as Promise<ResponseOf<M> | undefined>;
 }
 
 function isMessageTo<T extends Target>(target: T, value: unknown): value is MessageTo<T> {
@@ -95,20 +131,22 @@ function isMessageTo<T extends Target>(target: T, value: unknown): value is Mess
 }
 
 /**
- * Registers the handler for all messages addressed to `target`.
- * Uses sendResponse + `return true` (keep the channel open for an async answer) because
- * that is the form every Chrome version supports; returning a Promise from the listener is not.
+ * Registers the handler for all messages addressed to `target`; returns a function that
+ * removes it. Uses sendResponse + `return true` (keep the channel open for an async answer)
+ * because that is the form every Chrome version supports; returning a Promise is not.
  */
 export function listenFor<T extends Target>(
   target: T,
   handle: (message: MessageTo<T>) => Promise<ResponseOf<MessageTo<T>>>,
-): void {
-  browser.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
+): () => void {
+  const listener = (message: unknown, _sender: unknown, sendResponse: (response?: unknown) => void) => {
     if (!isMessageTo(target, message)) return false;
     handle(message).then(sendResponse, (error: unknown) => {
       console.error(`[pointcast] ${target} failed to handle "${message.type}"`, error);
       sendResponse(undefined);
     });
     return true;
-  });
+  };
+  browser.runtime.onMessage.addListener(listener);
+  return () => browser.runtime.onMessage.removeListener(listener);
 }

@@ -9,6 +9,12 @@ A recording produces one folder, `Downloads/pointcast/<session-id>/`:
 | `words.json` | CLI | Transcription with word timestamps (`WordsFile`). Cached: delete it to re-transcribe. |
 | `session.md` | CLI | The Markdown spec for the coding agent. |
 
+The session id (the folder name) is the local time of `t0`, `YYYY-MM-DD_HH-mm-ss`. When a folder with that name was already used (two sessions started within the same second), the id gets a suffix: `-2`, `-3`, and so on. Ids sort chronologically as plain text, and `pointcast process` uses that order to find the latest session.
+
+`audio.file` is always a plain file name inside the session folder: the CLI rejects paths.
+
+If the browser cannot convert the recording, the events are saved anyway. The raw recording is saved as `audio.webm` instead of `audio.wav`; `session.json` still names `audio.wav`, and the CLI prints the command that creates it: `ffmpeg -i audio.webm -ar 16000 -ac 1 audio.wav`.
+
 The TypeScript types in [`packages/core/src/schema.ts`](../packages/core/src/schema.ts) are the source of truth; this page explains them.
 
 ## Time

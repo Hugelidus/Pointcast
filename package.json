@@ -7,10 +7,14 @@
     "node": ">=22.12"
   },
   "scripts": {
+    "dev": "pnpm --filter @pointcast/extension dev",
+    "build": "pnpm --filter @pointcast/extension build",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "typecheck": "pnpm -r run typecheck",
-    "playground": "http-server playground -p 5500 -c-1"
+    "playground": "http-server playground -p 5500 -c-1",
+    "e2e": "pnpm --filter @pointcast/extension build && playwright test",
+    "pointcast": "pnpm --filter pointcast start"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",

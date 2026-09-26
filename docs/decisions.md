@@ -62,6 +62,12 @@ Existing tools either capture DOM elements one at a time without narration (MCP 
 
 **Defaults.** Force the language when known (auto-detection fails when a recording starts with silence). Pass the visible texts of the captured elements as the initial prompt so Whisper spells UI labels correctly.
 
+*Note 2026-09-26 (after the Phase 1 review).*
+- **Language.** transformers.js does not detect the language: without one it silently transcribes as English, and a Spanish recording became an invented English sentence. The CLI takes `--language` or `POINTCAST_LANGUAGE`. Without either, the local engine detects the language itself. It skips the leading silence, scores Whisper's language tokens once on the first 30 s of speech, and uses the result only when it is at least 80 % sure. Below that it stops and asks for `--language`, and writes nothing to the cache.
+- **Initial prompt.** The prompt is honoured by the OpenAI-compatible engine only. transformers.js 4.3 declares Whisper's `prompt_ids` but does not implement them, so the local engine (the default) ignores the prompt and prints a note saying so.
+- **Long audio.** Audio over 30 s is transcribed in overlapping chunks. With word timestamps, the library sometimes emits the overlap twice (12 words repeated on the 2-minute fixture), so the engine drops words that go back in time.
+- **Plan step 3 bar.** The bar is under 60 s for 2 minutes of Spanish. The default `Xenova/whisper-base` meets it: 152 s of audio takes 24–25 s on 4 threads, model load included, and `local.slow.test.ts` checks this. Its word starts are within 165 ms (median) and 265 ms (p90). These numbers come from a desktop i9-12900K, not a laptop; a laptop CPU should still have about 2× headroom. An earlier benchmark reported ~1.1 s word-start errors for every model, but that was a bug in the TTS ground truth (words paired with the wrong times), since fixed. Details: `scripts/bench/results.json`.
+
 ## D2. Processing in a separate CLI; logic in a pure core
 
 **Choice.** The extension only captures. A Node CLI does transcription, fusion and rendering. Fusion and rendering live in `core` as pure functions.
@@ -137,11 +143,20 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 - **Audio export as 16 kHz mono WAV**, decoded and resampled in the browser (`AudioContext`/`OfflineAudioContext`). Whisper needs exactly that format, and it spares users from installing ffmpeg.
 - Output goes to `Downloads/pointcast/<session-id>/`: extensions can only write inside the downloads folder.
 
+*Note 2026-09-26 (after the Phase 1 review).*
+- **Busy states always end.** `starting` and `stopping` are left only by the code that entered them. If Chrome stops the service worker in between, a new instance finds the state busy, and the extension used to stay unusable until the browser restarted. Now:
+  - on startup, the service worker repairs such a state before handling anything: it resumes an interrupted stop (the recorder answers a repeated stop with the same files), or goes back to idle with an error;
+  - both recorder calls have timeouts.
+- **A lost microphone is kept.** The recorder listens for its own `stop` event from the start, so a disconnected microphone no longer makes Stop wait forever. The audio up to that point is saved, and the popup says when it ended.
+- **Events survive bad audio.** If the browser cannot decode the recording, the events are still saved, and the raw recording is saved as `audio.webm` together with the ffmpeg command to convert it.
+- **Session ids are unique.** The service worker chooses the id and adds `-2`, `-3`… when the downloads history already has that folder (two sessions started in the same second).
+
 ## D7. Pointing gesture
 
 - **Alt+click points without executing**: the click is cancelled in the capture phase (`preventDefault` + `stopPropagation`), so pointing at "Delete" does not delete. Same convention as MCP Pointer. Must be verified to also cancel Chrome's Alt+click-to-download on links.
 - Plain clicks are recorded as `click` events (the app reacts normally); drag selections as `select` events. Phase 1 treats all three equally in fusion; revisit with real recordings.
 - Listeners are registered on `window` in the capture phase so the app cannot hide events with `stopPropagation`.
+- *Note 2026-09-26:* only the user's own input counts (`event.isTrusted`). Clicks created by page scripts are ignored: neither recorded nor cancelled. An app's own `a.click()` on a download link is not the user pointing, and a script on the page must not be able to inject "pointed" elements into the spec an agent reads.
 
 ## D8. Privacy
 
@@ -150,6 +165,14 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 - Attribute **allowlist**, not blocklist: anything unforeseen is excluded by default.
 - Audio never leaves the machine with the default engine.
 - Verified by the **canary test** (plan step 8).
+- *Note 2026-09-26:* "form field values" includes:
+  - **rich-text editors** (`contenteditable`): most chat and comment composers are built this way, and their content is what the user typed;
+  - **anything inside a form control**, such as an `<option>` clicked in a listbox.
+
+  URLs are redacted more widely too:
+  - more secret parameter names: `jwt`, `state`, `nonce`, `credential`;
+  - token-shaped values anywhere, including path segments such as `/reset/<token>/`;
+  - a link's `href` is used in a selector only when redaction would not change it.
 
 ## D9. Source mapping
 

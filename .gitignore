@@ -18,3 +18,7 @@ recordings/
 .claude/
 .DS_Store
 Thumbs.db
+
+# Playwright e2e output
+test-results/
+playwright-report/

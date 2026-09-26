@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import type { WordsFile } from "@pointcast/core";
+import { parseCommandLine, USAGE, type CliCommand } from "./args";
+import { readAudioSamples } from "./audio/read-audio";
+import { resolveAudioTarget } from "./audio-target";
+import { CliError } from "./errors";
+import { resolveSessionDir } from "./process/discover";
+import { runProcess } from "./process/run";
+import { createEngine } from "./transcribe";
+
+/**
+ * D2: the extension only captures; this CLI does transcription, fusion and rendering.
+ * `transcribe` (plan step 3) is the transcription half on its own — `words.json` is cached
+ * (session-format.md) so re-running fusion later never re-pays for it. `process` (plan step
+ * 13) is the end-to-end command: it transcribes only when words.json is missing (or --force),
+ * then runs core's fuse/render and writes session.md.
+ *
+ * Status messages go to stderr: with `process --stdout`, stdout must carry nothing but the
+ * Markdown, so a shell redirect (`pointcast process --stdout > spec.md`) gets a clean file.
+ */
+const log = (message: string) => console.error(`[pointcast] ${message}`);
+
+/**
+ * Paths are relative to where the user typed the command. `pnpm --filter pointcast start`
+ * (and the root `pnpm pointcast` script) run inside packages/cli, but pnpm and npm record the
+ * original directory in INIT_CWD.
+ */
+function fromUserCwd(target: string): string;
+function fromUserCwd(target: string | undefined): string | undefined;
+function fromUserCwd(target: string | undefined): string | undefined {
+  return target === undefined ? undefined : path.resolve(process.env.INIT_CWD ?? process.cwd(), target);
+}
+
+async function main(): Promise<void> {
+  const command = parseCommandLine(process.argv.slice(2), process.env);
+  switch (command.command) {
+    case "usage":
+      (command.exitCode === 0 ? console.log : console.error)(USAGE);
+      process.exitCode = command.exitCode;
+      return;
+    case "transcribe":
+      return runTranscribe(command);
+    case "process":
+      return runProcessCommand(command);
+  }
+}
+
+/** Says which language was used when the user did not choose one, so a wrong guess is visible. */
+function logDetectedLanguage(requested: string | undefined, words: WordsFile): void {
+  if (requested === undefined && words.language) {
+    log(`language: ${words.language} (detected; pass --language to force another)`);
+  }
+}
+
+async function runTranscribe(command: Extract<CliCommand, { command: "transcribe" }>): Promise<void> {
+  const { audioPath, wordsPath } = await resolveAudioTarget(fromUserCwd(command.target));
+  const samples = await readAudioSamples(audioPath);
+
+  const engine = createEngine(command.engine, { model: command.model, threads: command.threads });
+  log(`transcribing ${audioPath} with ${engine.name}...`);
+  const words = await engine.transcribe(samples, { language: command.language });
+  logDetectedLanguage(command.language, words);
+
+  await writeFile(wordsPath, JSON.stringify(words, null, 2), "utf8");
+  log(`wrote ${wordsPath} (${words.words.length} words)`);
+}
+
+async function runProcessCommand(command: Extract<CliCommand, { command: "process" }>): Promise<void> {
+  const { dir: sessionDir, reason } = await resolveSessionDir({
+    explicit: fromUserCwd(command.target),
+    dirFlag: fromUserCwd(command.dir),
+    envDir: fromUserCwd(process.env.POINTCAST_DIR || undefined),
+  });
+  log(`session: ${sessionDir} (${reason})`);
+
+  const result = await runProcess({
+    sessionDir,
+    engine: command.engine,
+    model: command.model,
+    language: command.language,
+    threads: command.threads,
+    force: command.force,
+    toStdout: command.toStdout,
+  });
+
+  if (result.transcribed) {
+    logDetectedLanguage(command.language, result.words);
+    log(`transcribed with ${result.words.engine} (${result.words.words.length} words)`);
+  } else {
+    log("words.json already present, skipped transcription (--force to redo it)");
+  }
+  log(`${result.summaryLine} · ${result.chars} chars · ~${result.tokens} tokens`);
+  if (command.toStdout) {
+    // A reader that stops early (`| head`) closes the pipe: that is not an error worth a stack.
+    process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE") throw error;
+    });
+    process.stdout.write(result.markdown);
+  } else {
+    log(`wrote ${result.sessionMdPath}`);
+  }
+}
+
+main().catch((error: unknown) => {
+  if (error instanceof CliError) {
+    log(error.message);
+  } else {
+    console.error(error);
+  }
+  process.exitCode = 1;
+});

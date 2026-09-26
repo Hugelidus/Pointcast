@@ -7,7 +7,9 @@
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run src",
+    "test:slow": "vitest run src/process/run.slow.test.ts"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.0",

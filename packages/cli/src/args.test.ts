@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import { parseCommandLine } from "./args";
+import { CliError } from "./errors";
+
+describe("parseCommandLine", () => {
+  it("parses process with every option", () => {
+    expect(
+      parseCommandLine(["process", "some/dir", "--engine", "openai", "--model", "whisper-1", "--language", "es", "--threads", "4", "--force", "--stdout", "--dir", "base"]),
+    ).toEqual({
+      command: "process",
+      target: "some/dir",
+      engine: "openai",
+      model: "whisper-1",
+      language: "es",
+      threads: 4,
+      force: true,
+      toStdout: true,
+      dir: "base",
+    });
+  });
+
+  it("defaults to the local engine and no target for process", () => {
+    expect(parseCommandLine(["process"])).toEqual({ command: "process", engine: "local", force: false, toStdout: false });
+  });
+
+  it("drops the '--' pnpm inserts, so options after it are still options", () => {
+    expect(parseCommandLine(["--", "transcribe", "a.wav", "--language", "en"])).toEqual({
+      command: "transcribe",
+      target: "a.wav",
+      engine: "local",
+      language: "en",
+    });
+  });
+
+  it("takes the language from POINTCAST_LANGUAGE unless --language is given", () => {
+    expect(parseCommandLine(["process"], { POINTCAST_LANGUAGE: "es" })).toMatchObject({ language: "es" });
+    expect(parseCommandLine(["process", "--language", "en"], { POINTCAST_LANGUAGE: "es" })).toMatchObject({ language: "en" });
+    expect(parseCommandLine(["process"], { POINTCAST_LANGUAGE: "" })).not.toHaveProperty("language");
+  });
+
+  it.each([["0"], ["-2"], ["four"], ["4abc"], ["1.5"]])("rejects --threads %s", (threads) => {
+    expect(() => parseCommandLine(["process", "--threads", threads])).toThrow(CliError);
+  });
+
+  it("rejects an unknown engine", () => {
+    expect(() => parseCommandLine(["process", "--engine", "whisperx"])).toThrow(/Unknown --engine "whisperx"/);
+  });
+
+  it("turns unknown options and missing values into a one-line CliError, not a stack trace", () => {
+    expect(() => parseCommandLine(["process", "--langauge", "es"])).toThrow(
+      `Unknown option '--langauge'. Run "pointcast --help" for the options.`,
+    );
+    expect(() => parseCommandLine(["process", "--model"])).toThrow(/argument missing\. Run "pointcast --help"/);
+    expect(() => parseCommandLine(["process", "--model"])).toThrow(CliError);
+  });
+
+  it("rejects extra positionals instead of ignoring them", () => {
+    expect(() => parseCommandLine(["process", "a", "b"])).toThrow(/Unexpected extra arguments: b/);
+  });
+
+  it("shows usage for a missing or unknown command, and for transcribe without a target", () => {
+    expect(parseCommandLine([])).toEqual({ command: "usage", exitCode: 1 });
+    expect(parseCommandLine(["record"])).toEqual({ command: "usage", exitCode: 1 });
+    expect(parseCommandLine(["transcribe"])).toEqual({ command: "usage", exitCode: 1 });
+    expect(parseCommandLine(["--help"])).toEqual({ command: "usage", exitCode: 0 });
+  });
+});

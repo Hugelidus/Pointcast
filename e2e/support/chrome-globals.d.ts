@@ -1,0 +1,25 @@
+/**
+ * The few extension APIs that e2e code calls inside `page.evaluate` (running in an extension
+ * page or a content script world, where `chrome` exists). Declared here so the e2e files
+ * typecheck without pulling the full Chrome typings into the repo root.
+ */
+declare namespace chrome {
+  namespace storage.session {
+    function get(keys: string | string[] | null): Promise<Record<string, unknown>>;
+  }
+  namespace downloads {
+    interface DownloadItem {
+      id: number;
+      filename: string;
+      url: string;
+      state: "in_progress" | "interrupted" | "complete";
+    }
+    function search(query: object): Promise<DownloadItem[]>;
+  }
+  namespace action {
+    function getBadgeText(details: object): Promise<string>;
+  }
+  namespace runtime {
+    function sendMessage(message: unknown): Promise<unknown>;
+  }
+}

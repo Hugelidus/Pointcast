@@ -1,0 +1,45 @@
+import { browser } from "wxt/browser";
+import { defineBackground } from "wxt/utils/define-background";
+import {
+  finishSessionIfSaved,
+  recordEventCount,
+  recoverInterruptedTransition,
+  startRecording,
+  stopRecording,
+} from "../background/commands";
+import { listenFor } from "../messages";
+import { readState } from "../state-store";
+
+export default defineBackground(() => {
+  // Every listener is registered synchronously at startup: when Chrome wakes a stopped
+  // service worker for an event, only listeners added in the first turn receive it (D6).
+
+  // Content scripts cannot read chrome.storage.session by default. They need the recorder
+  // status (not secret) to show the REC indicator and follow changes without polling.
+  void browser.storage.session.setAccessLevel({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" });
+
+  // A state left busy by a previous, stopped instance is repaired before anything else reads
+  // it. This promise belongs to this instance only; it is not session state (D6).
+  const recovered = recoverInterruptedTransition().catch((error: unknown) => {
+    console.error("[pointcast] could not recover the recorder state", error);
+  });
+
+  listenFor("background", async (message) => {
+    await recovered;
+    switch (message.type) {
+      case "start":
+        return startRecording();
+      case "stop":
+        return stopRecording();
+      case "get-state":
+        return readState();
+      case "event-count":
+        await recordEventCount(message.count);
+        return null;
+    }
+  });
+
+  browser.downloads.onChanged.addListener((delta) => {
+    if (delta.state) void recovered.then(finishSessionIfSaved);
+  });
+});

@@ -5,7 +5,11 @@
   "description": "pointcast Chrome extension: records voice and pointed DOM elements.",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "dev": "wxt",
+    "build": "wxt build",
+    "zip": "wxt zip",
+    "postinstall": "wxt prepare",
+    "typecheck": "wxt prepare && tsc --noEmit"
   },
   "dependencies": {
     "@pointcast/core": "workspace:^"

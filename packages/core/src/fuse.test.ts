@@ -1,18 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { fuse, intervalGap, type Placement } from "./fuse";
-import type { CapturedEvent, Word } from "./schema";
+import type { CapturedEvent, Gesture, Word } from "./schema";
 
 function w(text: string, start: number, end: number): Word {
   return { text, start, end };
 }
 
-function ev(id: string, tStart: number, tEnd = tStart): CapturedEvent {
+/**
+ * A zero-length event is an Alt+click "point" unless told otherwise: D4's cost examples are
+ * about pointing, and plain clicks carry D7's extra match cost (tested on their own below).
+ */
+function ev(
+  id: string,
+  tStart: number,
+  tEnd = tStart,
+  { gesture, url = "http://localhost:5500/" }: { gesture?: Gesture; url?: string } = {},
+): CapturedEvent {
   return {
     id,
-    gesture: tStart === tEnd ? "click" : "select",
+    gesture: gesture ?? (tStart === tEnd ? "point" : "select"),
     tStart,
     tEnd,
-    url: "http://localhost:5500/",
+    url,
     element: {
       tag: "button",
       text: id,
@@ -211,6 +220,104 @@ describe("fuse: unmatched events", () => {
       "e3:standalone:-1",
     ]);
     expect(result.alignmentCost).toBeCloseTo(7.5, 10);
+  });
+});
+
+describe("fuse: a burst never spans a URL change", () => {
+  // No pauses (words are contiguous), so an unmatched event goes after its nearest word.
+  const words = [
+    w(" Mira", 0, 300),
+    w(" esto", 300, 700),
+    w(" y", 700, 900),
+    w(" luego", 900, 1300),
+    w(" sigue", 1300, 1700),
+  ];
+
+  it("an event on another page is not chained into the previous page's burst", () => {
+    // 600 ms apart (within burstGapMs), but e2 is the click that happened on the next page.
+    const result = fuse(
+      [
+        ev("e1", 500, 500, { url: "http://localhost:5500/a" }),
+        ev("e2", 1100, 1100, { gesture: "click", url: "http://localhost:5500/b" }),
+      ],
+      words,
+    );
+    expect(summary(result.placements)).toEqual(["e1:deictic:1", "e2:word:3"]);
+  });
+
+  it("a burst of unmatched events is split at the URL change and each part anchored alone", () => {
+    // Pause 600-1000 ms between "tabla" and "de"; both clicks are within pauseRadiusMs of it.
+    const withPause = [
+      w(" La", 0, 200),
+      w(" tabla", 200, 600),
+      w(" de", 1000, 1100),
+      w(" pedidos", 1100, 1500),
+      w(" grande", 1500, 1900),
+    ];
+    const result = fuse(
+      [
+        ev("e1", 1200, 1200, { gesture: "click", url: "http://localhost:5500/a" }),
+        ev("e2", 1600, 1600, { gesture: "click", url: "http://localhost:5500/b" }),
+      ],
+      withPause,
+    );
+    // Same pause, but two anchors of their own: neither shares the other's (no "burst").
+    expect(summary(result.placements)).toEqual(["e1:pause:1", "e2:pause:1"]);
+  });
+
+  it("compares pages the way URL separators do: scroll fragments ignored, route fragments kept", () => {
+    const result = fuse(
+      [
+        ev("e1", 500, 500, { url: "http://localhost:5500/a" }),
+        ev("e2", 1100, 1100, { gesture: "click", url: "http://localhost:5500/a#top" }),
+        ev("e3", 1700, 1700, { gesture: "click", url: "http://localhost:5500/a#/orders" }),
+      ],
+      words,
+    );
+    expect(summary(result.placements)).toEqual(["e1:deictic:1", "e2:burst:1<e1", "e3:word:4"]);
+  });
+});
+
+describe("fuse: plain clicks vs pointing gestures (D7)", () => {
+  // "y" ends 100 ms before "esto" starts.
+  const words = [w(" y", 600, 900), w(" esto", 1000, 1200), w(" también", 1200, 1700)];
+
+  it("a plain click does not steal a deictic from a nearby Alt+click point", () => {
+    // The click is inside the word (0 ms), the point 300 ms before it: 300 < 0 + 500.
+    const result = fuse([ev("e1", 700), ev("e2", 1100, 1100, { gesture: "click" })], words);
+    expect(summary(result.placements)).toEqual(["e1:deictic:1", "e2:burst:1<e1"]);
+    // The point's 0.3 plus the click left unmatched (2.5).
+    expect(result.alignmentCost).toBeCloseTo(2.8, 10);
+  });
+
+  it("a selection also wins over a nearby plain click", () => {
+    const result = fuse([ev("e1", 500, 700), ev("e2", 1100, 1100, { gesture: "click" })], words);
+    expect(summary(result.placements)).toEqual(["e1:deictic:1", "e2:burst:1<e1"]);
+  });
+
+  it("a plain click still matches a deictic when no pointing gesture is nearby", () => {
+    const result = fuse([ev("e1", 1100, 1100, { gesture: "click" })], words);
+    expect(summary(result.placements)).toEqual(["e1:deictic:1"]);
+    expect(result.alignmentCost).toBeCloseTo(0.5, 10);
+  });
+
+  it("windowMs limits the distance, not the cost: a click 1.9 s away still matches", () => {
+    const result = fuse([ev("e1", 3100, 3100, { gesture: "click" })], [w(" esto", 1000, 1200)]);
+    expect(summary(result.placements)).toEqual(["e1:deictic:0"]);
+    expect(result.alignmentCost).toBeCloseTo(2.4, 10);
+  });
+
+  it("the penalty settles near-ties only: a click much closer than the point still wins", () => {
+    // Point 600 ms before the word, click inside it: 600 > 0 + 500.
+    const result = fuse([ev("e1", 400), ev("e2", 1100, 1100, { gesture: "click" })], words);
+    expect(summary(result.placements)).toEqual(["e1:burst:1<e2", "e2:deictic:1"]);
+  });
+
+  it("clickMatchPenaltyMs: 0 treats all gestures equally (the Phase 1 behaviour)", () => {
+    const result = fuse([ev("e1", 700), ev("e2", 1100, 1100, { gesture: "click" })], words, {
+      clickMatchPenaltyMs: 0,
+    });
+    expect(summary(result.placements)).toEqual(["e1:burst:1<e2", "e2:deictic:1"]);
   });
 });
 

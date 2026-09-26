@@ -70,6 +70,21 @@ describe("alignToDeictics", () => {
     }
   });
 
+  it("adds an event's matchPenaltyMs to its match cost", () => {
+    // Without the penalty the second event (0 ms away) would win over the first (300 ms).
+    const events = [span(700), { ...span(1100), matchPenaltyMs: 500 }];
+    const result = alignToDeictics(events, [span(1000, 1200)], COSTS);
+    expect(result.pairs).toEqual(new Map([[0, 0]]));
+    expect(result.costMs).toBe(300 + COSTS.unmatchedEventMs);
+  });
+
+  it("applies the window to the gap alone, never to gap + penalty", () => {
+    // 1900 ms away: within the 2000 ms window even though 1900 + 500 is not.
+    const result = alignToDeictics([{ ...span(3100), matchPenaltyMs: 500 }], [span(1000, 1200)], COSTS);
+    expect(result.pairs).toEqual(new Map([[0, 0]]));
+    expect(result.costMs).toBe(2400);
+  });
+
   it("treats overlapping intervals as distance 0 regardless of order", () => {
     const events = [span(1000, 2000)];
     const deictics = [span(1500, 1500)];

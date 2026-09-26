@@ -202,6 +202,36 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
     );
   });
 
+  it("never lets a burst span a URL change: each page gets its own marker after a separator", () => {
+    // The e2e fixture's shape: point at Export on "esto", then a rapid navigation through
+    // three pages, every click within burstGapMs of the previous one.
+    const words = [w(" Y", 0, 300), w(" esto,", 300, 800), w(" que", 1300, 1500), w(" es.", 1500, 1800)];
+    const plain = (id: string, t: number, el: ElementInfo, url: string): CapturedEvent => ({
+      ...click(id, t, el, url),
+      gesture: "click",
+    });
+    const events = [
+      click("e1", 500, EXPORT, "http://localhost:5500/index.html"),
+      plain("e2", 1000, element("a", "Customers", "#customers"), "http://localhost:5500/index.html"),
+      plain("e3", 1100, element("button", "View orders", "#view"), "http://localhost:5500/other.html"),
+      plain("e4", 1200, element("button", "Reports", "#reports"), "http://localhost:5500/spa.html"),
+    ];
+    const md = renderMarkdown(session(events, 2000), transcript(words));
+    expect(transcriptSection(md)).toBe(
+      [
+        "— /index.html —",
+        "Y esto *[00:00 · button «Export» · Toolbar.tsx:12 · e1; a «Customers» · e2]*,",
+        "— /other.html —",
+        "*[00:01 · button «View orders» · e3]*",
+        "— /spa.html —",
+        "*[00:01 · button «Reports» · e4]*",
+        "que es.",
+      ].join("\n\n"),
+    );
+    expect(md).toContain("- e2: click at 00:01, burst with e1\n");
+    expect(md).toContain("- e3: click at 00:01, pause after «esto»\n");
+  });
+
   it("escapes user-derived text everywhere", () => {
     const nasty = element("code", "*star* [x](y)", "div[data-x='`a`']", {
       html: "<code>```js</code>",

@@ -83,10 +83,16 @@ export function renderTranscript(
 
 /**
  * Group placements into slots, in document order.
- * - Inline placements on the same word merge into one bracket (D4.6), whatever their kind.
- * - A standalone event and the burst members sharing its anchor form one line.
+ * - Inline placements on the same word and page (urlLabel) merge into one bracket (D4.6),
+ *   whatever their kind. Events of different pages never share a bracket: a URL separator
+ *   has to fit between them.
+ * - A standalone event and the burst members sharing its anchor (same page) form one line.
+ * - A word holds one inline bracket. When events of another page are anchored to the same
+ *   word (e.g. a navigation during the pause after "esto,"), the first page in time keeps the
+ *   inline bracket and each later page becomes a line after that word, so its separator can go
+ *   right above it. Its placement is unchanged; only the presentation moves.
  * Order: by word; at the same word the inline bracket comes first (it sits inside the text,
- * the standalone line after it); standalone lines at the same word keep time order.
+ * the lines after it); lines at the same word keep time order.
  */
 function buildSlots(
   placements: readonly Placement[],
@@ -100,12 +106,20 @@ function buildSlots(
     const standalone =
       placement.kind === "standalone" ||
       (placement.kind === "burst" && kindById.get(placement.sharedWith ?? "") === "standalone");
+    const page = urlLabel(event.url);
     const key = standalone
-      ? `line:${placement.sharedWith ?? placement.eventId}`
-      : `word:${placement.wordIndex}`;
+      ? `line:${placement.sharedWith ?? placement.eventId}\u0000${page}`
+      : `word:${placement.wordIndex}\u0000${page}`;
     const slot = slots.get(key) ?? { standalone, wordIndex: placement.wordIndex, events: [] };
     slot.events.push(event);
     slots.set(key, slot);
+  }
+  // Map iteration follows insertion, i.e. time order of each slot's first event.
+  const inlineWords = new Set<number>();
+  for (const slot of slots.values()) {
+    if (slot.standalone) continue;
+    if (inlineWords.has(slot.wordIndex)) slot.standalone = true;
+    else inlineWords.add(slot.wordIndex);
   }
   // Array.prototype.sort is stable, so equal keys keep insertion (= time) order.
   return [...slots.values()].sort(

@@ -6,6 +6,16 @@ export interface Span {
   end: number;
 }
 
+/** An event for the alignment: its interval, plus an extra cost for any match it takes part in. */
+export interface AlignEvent extends Span {
+  /**
+   * Added to the cost of matching this event to any deictic (integer ms-scaled units, like
+   * every other cost here). Used for D7's plain-click penalty. The window still applies to
+   * the gap alone: the penalty makes a match more expensive, never impossible.
+   */
+  matchPenaltyMs?: number;
+}
+
 /** DP costs, all in integer milliseconds (see alignToDeictics for why). */
 export interface AlignCosts {
   windowMs: number;
@@ -25,9 +35,11 @@ export interface Alignment {
  *
  * It is the edit-distance DP used by `diff`: we assume people point in the same order in
  * which they speak, so pairs never cross. Each cell chooses the cheapest of:
- * - leave the event unmatched   (unmatchedEventMs, higher than any valid match);
+ * - leave the event unmatched   (unmatchedEventMs; plus the deictic's own unmatched cost it
+ *                                 outweighs any valid match, so a possible match is taken);
  * - leave the deictic unmatched (unmatchedDeicticMs, cheap: "this" is often said without pointing);
- * - match them                  (their gap in ms, only when gap <= windowMs).
+ * - match them                  (their gap in ms plus the event's matchPenaltyMs, only when
+ *                                 the gap alone is <= windowMs).
  *
  * Costs are integers (seconds x 1000) so that ties are exact: with floats 0.1 + 0.2 !== 0.3,
  * and a "tie" could silently depend on rounding.
@@ -38,7 +50,7 @@ export interface Alignment {
  * that pairs earlier events with earlier words. Deterministic for identical input.
  */
 export function alignToDeictics(
-  events: readonly Span[],
+  events: readonly AlignEvent[],
   deictics: readonly Span[],
   costs: AlignCosts,
 ): Alignment {
@@ -50,7 +62,7 @@ export function alignToDeictics(
     const e = events[i - 1];
     const d = deictics[j - 1];
     const gap = intervalGap(e.start, e.end, d.start, d.end);
-    return gap <= costs.windowMs ? gap : undefined;
+    return gap <= costs.windowMs ? gap + (e.matchPenaltyMs ?? 0) : undefined;
   };
 
   for (let i = 0; i <= n; i++) {

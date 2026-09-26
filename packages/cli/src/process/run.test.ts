@@ -42,17 +42,44 @@ describe("runProcess against fixtures/sessions/e2e-es (no model loaded)", () => 
 
     // First "Esto" (word 0) carries e1 (the "Quantity" header selection).
     expect(result.markdown).toMatch(/Esto \*\[00:01 · th «Quantity» · e1\]\*/);
-    // Second "esto" (word 10) is where the whole rapid-fire burst that follows it in the
-    // recording (e2..e10 — Export, two Deletes, Customers twice, View orders, SPA demo,
-    // Reports, Status) lands: e3 (the Delete click landing squarely inside the word's own
-    // span) is the deictic match, and every other burst member shares its anchor there —
-    // it is one merged marker, not ten scattered ones (D4's burst rule).
+    // Second "esto" (word 10) carries the index.html burst that follows it (Export, Delete
+    // twice, Customers twice), led by Export (e2), the element the speaker means.
     const secondEstoMarker = result.markdown.match(/además esto \*(\[[^\n]*\])\*/);
     expect(secondEstoMarker).not.toBeNull();
     const marker = secondEstoMarker![1];
-    for (const id of ["e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "e10"]) {
-      expect(marker).toContain(id);
-    }
+    expect(marker).toBe(
+      "[00:07 · button «Export» · Toolbar.tsx:8 · e2; button «Delete» · e3, e4; a «Customers» · e5, e6]",
+    );
+  });
+
+  it("does not let the plain Delete click (e3) take the second 'esto' from a pointing gesture", async () => {
+    const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false });
+
+    // D7 (2026-09-26): a plain click pays 500 ms extra, so e3 (inside the word, 0 ms) no longer
+    // beats the points. The match is e4, the Alt+click on Delete at 8455 ms, which is also
+    // inside Whisper's "esto," (7900-8580 ms; the end absorbs the comma), while e2 (Export,
+    // 7539 ms, right on the spoken onset) is 361 ms before Whisper's start. Getting e2 needs a
+    // different distance (D4.3), not a gesture rule; see the D4 note in docs/decisions.md.
+    expect(result.markdown).toContain("- e2: point at 00:07, burst with e4\n");
+    expect(result.markdown).toContain("- e3: click at 00:08, burst with e4\n");
+    expect(result.markdown).toContain("- e4: point at 00:08, deictic «esto»\n");
+  });
+
+  it("never merges the other pages' events into the index.html marker: each page has its own", async () => {
+    const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false });
+
+    // e7..e10 happen during the pause after "esto," on three other pages. Each page gets a URL
+    // separator and a line of its own after the index.html marker, in time order.
+    const transcript = result.markdown.split("## Transcript\n\n")[1].split("\n\n## Appendix")[0];
+    expect(transcript.split("\n\n").slice(2)).toEqual([
+      "— /other.html —",
+      "*[00:09 · button «View orders» · Customers.tsx:21 · e7; a «SPA demo» · e8]*",
+      "— /spa.html —",
+      "*[00:09 · button «Reports» · e9]*",
+      "— /spa.html?view=/reports —",
+      "*[00:09 · th «Status» · App.tsx:40 · e10]*",
+      "que es porte solo lo filtrado.",
+    ]);
   });
 
   it("lists Export with its source in the appendix", async () => {
@@ -65,8 +92,9 @@ describe("runProcess against fixtures/sessions/e2e-es (no model loaded)", () => 
   it("reports the fusion breakdown and the output size", async () => {
     const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false });
 
-    expect(result.summary).toEqual({ total: 10, deictic: 10, time: 0, standalone: 0 });
-    expect(result.summaryLine).toBe("10 events (10 deictic, 0 time, 0 standalone)");
+    // e1..e6 via the two deictics; e7..e10 (other pages, no burst to join) by time.
+    expect(result.summary).toEqual({ total: 10, deictic: 6, time: 4, standalone: 0 });
+    expect(result.summaryLine).toBe("10 events (6 deictic, 4 time, 0 standalone)");
     expect(result.chars).toBe(result.markdown.length);
     expect(result.chars).toBeGreaterThan(0);
     expect(result.tokens).toBe(Math.ceil(result.chars / 4));

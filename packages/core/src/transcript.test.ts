@@ -67,10 +67,9 @@ describe("renderTranscript", () => {
     expect(blocks.join("\n")).toContain("e2");
   });
 
-  it("a burst sharing one anchor across a URL change only announces the first event's URL", () => {
-    // This documents current behavior: fusion anchors purely on time, so a burst can span a
-    // URL change (e.g. a click right as the page navigates). The slot carries one URL (the
-    // first event's), so only one separator is emitted for the whole merged bracket.
+  it("never merges events from different pages into one bracket, even on the same word", () => {
+    // fuse() no longer produces a burst across a URL change, but a hand-made placement list
+    // can still share one anchor across pages: the page still decides the bracket.
     const words = [w(" esto", 1000, 1300)];
     const events = [ev("e1", 1100, 1100, "http://localhost:5500/a"), ev("e2", 1150, 1150, "http://localhost:5500/b")];
     const placements: Placement[] = [
@@ -78,9 +77,41 @@ describe("renderTranscript", () => {
       { eventId: "e2", kind: "burst", wordIndex: 0, sharedWith: "e1" },
     ];
     const blocks = renderTranscript(words, byId(events), placements, OPTS);
-    const separators = blocks.filter((b) => b.startsWith("— "));
-    expect(separators).toEqual(["— /a —"]);
-    expect(blocks.some((b) => b.includes("e1") && b.includes("e2"))).toBe(true);
+    expect(blocks).toEqual([
+      "— /a —",
+      "esto *[00:01 · button «e1» · e1]*",
+      "— /b —",
+      "*[00:01 · button «e2» · e2]*",
+    ]);
+  });
+
+  it("markers of different pages on the same word: the first stays inline, later pages get a separator and a line", () => {
+    // Fixture-like: the deictic's burst on /a, then a navigation on /b and /c during the pause
+    // right after "esto," — all three anchored after the same word.
+    const words = [w(" esto,", 1000, 1300), w(" que", 1800, 2000), w(" es.", 2000, 2200)];
+    const events = [
+      ev("e1", 1100, 1100, "http://localhost:5500/a"),
+      ev("e2", 1200, 1200, "http://localhost:5500/a"),
+      ev("e3", 1500, 1500, "http://localhost:5500/b"),
+      ev("e4", 1550, 1550, "http://localhost:5500/b"),
+      ev("e5", 1600, 1600, "http://localhost:5500/c#/reports"),
+    ];
+    const placements: Placement[] = [
+      { eventId: "e1", kind: "deictic", wordIndex: 0 },
+      { eventId: "e2", kind: "burst", wordIndex: 0, sharedWith: "e1" },
+      { eventId: "e3", kind: "pause", wordIndex: 0 },
+      { eventId: "e4", kind: "burst", wordIndex: 0, sharedWith: "e3" },
+      { eventId: "e5", kind: "pause", wordIndex: 0 },
+    ];
+    expect(renderTranscript(words, byId(events), placements, OPTS)).toEqual([
+      "— /a —",
+      "esto *[00:01 · button «e1» · e1; button «e2» · e2]*,",
+      "— /b —",
+      "*[00:01 · button «e3» · e3; button «e4» · e4]*",
+      "— /c#/reports —",
+      "*[00:01 · button «e5» · e5]*",
+      "que es.",
+    ]);
   });
 
   it("a standalone marker at position -1 (before any word) still renders on its own line", () => {

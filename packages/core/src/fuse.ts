@@ -1,12 +1,16 @@
 import { alignToDeictics, type Span } from "./align";
 import { anchorToSpeech } from "./anchor";
 import { DEFAULT_DEICTICS, deicticSet, isDeictic } from "./deictics";
+import { urlLabel } from "./describe";
 import { intervalGap } from "./interval";
 import type { CapturedEvent, Word } from "./schema";
 
 export { intervalGap } from "./interval";
 
-/** Fusion parameters (decision D4). Times in ms; costs in "seconds" as D4 states them. */
+/**
+ * Fusion parameters (decision D4). Times in ms; costs in "seconds" as D4 states them, except
+ * clickMatchPenaltyMs, a cost given as the extra distance it amounts to.
+ */
 export interface FuseOptions {
   /** A deictic can only be matched to an event at most this far away. */
   windowMs: number;
@@ -14,7 +18,17 @@ export interface FuseOptions {
   costUnmatchedEvent: number;
   /** Cost of a deictic without an event; cheap, people say "this" without pointing. */
   costUnmatchedDeictic: number;
-  /** Events chained at most this far apart form a burst that shares one anchor. */
+  /**
+   * Extra match cost for a plain `click`, as if it were this much farther from the word (D7).
+   * An Alt+click point or a selection is a deliberate gesture; a plain click may just be using
+   * the app. So point and select win ties and near-ties, and a click still matches when no
+   * pointing gesture is nearby. 0 treats all gestures equally.
+   */
+  clickMatchPenaltyMs: number;
+  /**
+   * Events chained at most this far apart form a burst that shares one anchor. A burst never
+   * spans a URL change (compared as the transcript's URL separators compare pages).
+   */
   burstGapMs: number;
   /** A gap between words counts as a pause from this length on. */
   pauseMinGapMs: number;
@@ -30,6 +44,7 @@ export const DEFAULT_FUSE_OPTIONS: Readonly<FuseOptions> = {
   windowMs: 2000,
   costUnmatchedEvent: 2.5,
   costUnmatchedDeictic: 0.3,
+  clickMatchPenaltyMs: 500,
   burstGapMs: 1000,
   pauseMinGapMs: 300,
   pauseRadiusMs: 1000,
@@ -74,9 +89,12 @@ export interface FusionResult {
  * Words are expected in time order, as transcription engines produce them.
  *
  * 1. Sort events by time and align them to deictic words with a monotonic DP (align.ts).
+ *    A plain click pays clickMatchPenaltyMs on top of its distance (D7).
  * 2. Group events into bursts: in time order, an event joins the current burst when it starts
  *    at most burstGapMs after the latest end so far in that burst (so a chain of close clicks
- *    is one burst even if its ends are far apart: "these three columns" + 3 clicks).
+ *    is one burst even if its ends are far apart: "these three columns" + 3 clicks), and it is
+ *    on the same page (urlLabel, the key the transcript's URL separators use). Why: a burst
+ *    renders as one marker, and one marker cannot sit on both sides of a URL separator.
  * 3. Burst with at least one matched event: every unmatched member copies the anchor of the
  *    nearest matched member (interval gap; ties to the earlier one).
  * 4. Burst with no matched event: the burst is anchored once, as a unit, using its whole time
@@ -98,7 +116,12 @@ export function fuse(
     if (isDeictic(word.text, set)) deicticIndices.push(k);
   });
 
-  const alignment = alignToDeictics(spans, deicticIndices.map((k) => words[k]), {
+  const clickPenaltyMs = Math.round(opts.clickMatchPenaltyMs);
+  const alignEvents = sorted.map((e, i) => ({
+    ...spans[i],
+    matchPenaltyMs: e.gesture === "click" ? clickPenaltyMs : 0,
+  }));
+  const alignment = alignToDeictics(alignEvents, deicticIndices.map((k) => words[k]), {
     windowMs: opts.windowMs,
     unmatchedEventMs: Math.round(opts.costUnmatchedEvent * 1000),
     unmatchedDeicticMs: Math.round(opts.costUnmatchedDeictic * 1000),
@@ -113,7 +136,8 @@ export function fuse(
     };
   }
 
-  for (const burst of burstsOf(spans, opts.burstGapMs)) {
+  const pages = sorted.map((e) => urlLabel(e.url));
+  for (const burst of burstsOf(spans, pages, opts.burstGapMs)) {
     const matched = burst.filter((i) => alignment.pairs.has(i));
     if (matched.length > 0) {
       for (const i of burst) {
@@ -158,13 +182,17 @@ function sortByTime(events: readonly CapturedEvent[]): CapturedEvent[] {
     .map(({ event }) => event);
 }
 
-/** Split time-sorted spans into bursts (lists of indices), chaining by burstGapMs. */
-function burstsOf(spans: readonly Span[], burstGapMs: number): number[][] {
+/**
+ * Split time-sorted spans into bursts (lists of indices), chaining by burstGapMs.
+ * `pages[i]` is span i's page; a change of page always starts a new burst.
+ */
+function burstsOf(spans: readonly Span[], pages: readonly string[], burstGapMs: number): number[][] {
   const bursts: number[][] = [];
   let current: number[] = [];
   let currentEnd = -Infinity;
   spans.forEach((span, i) => {
-    if (current.length > 0 && span.start - currentEnd > burstGapMs) {
+    const newPage = current.length > 0 && pages[i] !== pages[current[0]];
+    if (current.length > 0 && (newPage || span.start - currentEnd > burstGapMs)) {
       bursts.push(current);
       current = [];
       currentEnd = -Infinity;

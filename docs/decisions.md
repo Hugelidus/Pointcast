@@ -118,10 +118,16 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 | `window` | 2.0 s |
 | `costUnmatchedEvent` | 2.5 |
 | `costUnmatchedDeictic` | 0.3 |
+| `clickMatchPenalty` (option `clickMatchPenaltyMs`) | 0.5 (500 ms), added to a plain click's match cost |
 | `burstGap` | 1.0 s |
 | `pauseMinGap` | 0.3 s |
 | `pauseRadius` | 1.0 s |
 | `longSilence` | 3.0 s |
+
+*Note 2026-09-26 (after rendering the e2e fixture, `fixtures/sessions/e2e-es`).*
+- **A burst never spans a URL change.** An event joins a burst only if it is on the same page, compared the way URL separators compare pages (path + search; `#/route` fragments kept, `#top`-style fragments ignored). Why: in the fixture, e5..e10 happen on index.html, other.html and spa.html?view=/reports, each within `burstGap` of the one before. They were chained into one burst and rendered as one marker with no separator, so the reader could not tell which page each element was on. The renderer follows the same rule: a bracket never mixes pages. If a later page's events are anchored after the same word (here, the pause after "esto,"), that page gets its separator and its own line after the word.
+- **Plain clicks pay `clickMatchPenalty` in the DP** (why: D7 note). The window still limits the distance only. A lone click 2.0 s away costs 2.5, which is still cheaper than leaving both it and the deictic unmatched (2.8).
+- **Open question.** In the fixture, the second "esto" now matches e4 (an Alt+click on Delete at 8455 ms), not e2 (Export at 7539 ms, the element the speaker means). Whisper puts "esto," at 7900–8580 ms: the spoken word starts at 7528, and the end absorbs the comma. So e4 falls inside the word, and e2 is 361 ms before it. Measuring to the word's onset would pick e2 (361 vs 555 ms), which fits how people point: at or just before the word. That changes D4.3, though, so it waits for more recordings. The rendered marker at "esto" is the same either way (e2..e6, Export first).
 
 ## D5. HTML — capture generously (already sanitized), render lean
 
@@ -156,6 +162,7 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 - **Alt+click points without executing**: the click is cancelled in the capture phase (`preventDefault` + `stopPropagation`), so pointing at "Delete" does not delete. Same convention as MCP Pointer. Must be verified to also cancel Chrome's Alt+click-to-download on links.
 - Plain clicks are recorded as `click` events (the app reacts normally); drag selections as `select` events. Phase 1 treats all three equally in fusion; revisit with real recordings.
 - Listeners are registered on `window` in the capture phase so the app cannot hide events with `stopPropagation`.
+- *Note 2026-09-26 (fusion):* the three gestures are no longer equal. A plain `click` adds `clickMatchPenalty` (default 0.5, the same as 500 ms of extra distance) to its DP match cost. So a point or a selection wins ties and near-ties, and a click still matches a deictic when no pointing gesture is nearby (`clickMatchPenaltyMs: 0` restores the Phase 1 behaviour). Evidence: in the first real recording (the e2e fixture), the second "esto" was matched to a plain click on Delete (e3, inside Whisper's word) instead of the Alt+click on Export (e2), only because the click was a few hundred ms closer. A plain click is often just using the app (deleting, navigating), while Alt+click and selection exist only to point.
 - *Note 2026-09-26:* only the user's own input counts (`event.isTrusted`). Clicks created by page scripts are ignored: neither recorded nor cancelled. An app's own `a.click()` on a download link is not the user pointing, and a script on the page must not be able to inject "pointed" elements into the spec an agent reads.
 
 ## D8. Privacy

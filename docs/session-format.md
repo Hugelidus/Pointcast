@@ -27,10 +27,10 @@ The TypeScript types in [`packages/core/src/schema.ts`](../packages/core/src/sch
 
 | Field | Meaning |
 |---|---|
-| `gesture` | `point` (Alt+click, cancelled), `click` (plain click, executed) or `select` (text selection). |
-| `tStart`, `tEnd` | Clicks: both equal the click time. Selections: mousedown and mouseup. |
+| `gesture` | `point` (Alt+click, cancelled) or `select` (text selection). `click` (plain click, executed) is a legacy value: sessions recorded before 2026-09-26 may contain it and still load, but new recordings never produce it ([D7](decisions.md#d7-pointing-gesture)). |
+| `tStart`, `tEnd` | `point` (and legacy `click`): both equal the click time. Selections: mousedown and mouseup. |
 | `url` | `location.href` when the gesture happened. SPA route changes show up here. |
-| `element` | Clicks: the target. Selections: the common container of the range. |
+| `element` | `point` (and legacy `click`): the target. Selections: the common container of the range. |
 | `selection` | Selections only: the text, plus `start`/`end` elements when the container is too large to describe. |
 
 ## ElementInfo

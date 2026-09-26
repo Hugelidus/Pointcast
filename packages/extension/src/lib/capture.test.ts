@@ -109,27 +109,26 @@ function textNode(el: Element): Text {
 
 // ---------------------------------------------------------------------------------- clicks
 
-describe("click capture (plan step 5)", () => {
-  it("records 3 clicks as 3 events with increasing times", () => {
+describe("click capture (plan step 5, revised 2026-09-26: plain clicks are no longer recorded)", () => {
+  it("records 3 Alt+clicks as 3 point events with increasing times", () => {
     const { win, drafts, setClock, q } = setup();
     for (const [i, css] of ["#export-btn", "#orders-title", "#orders-table th:nth-child(3)"].entries()) {
       setClock(1_000 * (i + 1));
-      click(win, q(css));
+      click(win, q(css), { altKey: true });
     }
     expect(drafts.map((d) => [d.gesture, d.atStart, d.atEnd, d.element.text])).toEqual([
-      ["click", 1_000, 1_000, "Export"],
-      ["click", 2_000, 2_000, "Orders"],
-      ["click", 3_000, 3_000, "Quantity"],
+      ["point", 1_000, 1_000, "Export"],
+      ["point", 2_000, 2_000, "Orders"],
+      ["point", 3_000, 3_000, "Quantity"],
     ]);
     expect(drafts[0]?.url).toBe("http://localhost:5500/index.html");
   });
 
-  it("lets a plain click execute: Delete removes the row", () => {
+  it("lets a plain click execute untouched: Delete removes the row, and nothing is recorded", () => {
     const { win, drafts, q, doc } = setup();
     click(win, q("#orders-table tbody tr:nth-child(2) button"));
     expect(doc.querySelectorAll("#orders-table tbody tr")).toHaveLength(3);
-    expect(drafts).toHaveLength(1);
-    expect(drafts[0]).toMatchObject({ gesture: "click", element: { tag: "button", text: "Delete" } });
+    expect(drafts).toHaveLength(0);
   });
 
   it("Alt+click points without executing: Delete does not remove the row", () => {
@@ -159,28 +158,29 @@ describe("click capture (plan step 5)", () => {
     expect(drafts.map((d) => [d.gesture, d.element.text])).toEqual([["point", "Customers"]]);
   });
 
-  it("records a click on a nav link before its default action (the page unload)", () => {
+  it("lets a click on a nav link through untouched: no event, and the app's own handler still runs", () => {
     const { win, drafts, doc, q } = setup();
-    let recordedBeforeNavigation = false;
+    let appHandlerRan = false;
     doc.addEventListener("click", (event) => {
-      recordedBeforeNavigation = drafts.length === 1;
-      event.preventDefault(); // jsdom cannot navigate; stop here once the order is checked
+      appHandlerRan = true;
+      event.preventDefault(); // jsdom cannot navigate; stop here once the app is confirmed to react
     });
     click(win, q('a[href="other.html"]'));
-    expect(recordedBeforeNavigation).toBe(true);
-    expect(drafts[0]).toMatchObject({ gesture: "click", element: { tag: "a", selector: 'a[href="other.html"]' } });
+    expect(appHandlerRan).toBe(true);
+    expect(drafts).toEqual([]);
   });
 
-  it("sees clicks even when the app stops propagation", () => {
+  it("sees Alt+clicks even when the app stops propagation", () => {
     const { win, drafts, doc, q } = setup();
     doc.addEventListener("click", (event) => event.stopImmediatePropagation(), true);
-    click(win, q("#export-btn"));
+    click(win, q("#export-btn"), { altKey: true });
     expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({ gesture: "point" });
   });
 
   it("describes the button when the click lands on its icon", () => {
     const { win, drafts, targets, q } = setup();
-    click(win, q("#export-btn path"));
+    click(win, q("#export-btn path"), { altKey: true });
     expect(drafts[0]?.element).toMatchObject({ tag: "button", selector: "#export-btn" });
     expect(targets[0]).toBe(q("#export-btn"));
   });
@@ -204,19 +204,18 @@ describe("click capture (plan step 5)", () => {
 
   it("redacts secret query parameters in the event URL", () => {
     const { win, drafts, q } = setup("index.html", { suffix: "?tab=2&token=abc123#access_token=xyz" });
-    click(win, q("#export-btn"));
+    click(win, q("#export-btn"), { altKey: true });
     expect(drafts[0]?.url).toBe("http://localhost:5500/index.html?tab=2&token=REDACTED#access_token=REDACTED");
   });
 
-  it("carries the new URL after an SPA route change", () => {
+  it("carries the new URL after an SPA route change driven by an uncaptured plain click", () => {
     const { win, drafts, q } = setup("spa.html");
-    click(win, q('[data-route="/reports"]'));
-    click(win, q("#view th"));
-    expect(drafts.map((d) => [d.element.text, d.url])).toEqual([
-      ["Reports", "http://localhost:5500/spa.html"],
-      ["Report", "http://localhost:5500/spa.html?view=/reports"],
+    click(win, q('[data-route="/reports"]')); // plain click: drives the route change, records nothing
+    click(win, q("#view th"), { altKey: true }); // point recorded on the new route
+    expect(drafts.map((d) => [d.gesture, d.element.text, d.url])).toEqual([
+      ["point", "Report", "http://localhost:5500/spa.html?view=/reports"],
     ]);
-    expect(drafts[1]?.element.source).toMatchObject({ file: "src/App.tsx", line: 40 });
+    expect(drafts[0]?.element.source).toMatchObject({ file: "src/App.tsx", line: 40 });
   });
 });
 
@@ -246,15 +245,15 @@ describe("selection capture (plan step 6)", () => {
     expect(drafts[0]?.selection?.start).toBeUndefined();
   });
 
-  it("records a plain click after a selection, not the stale selection again", () => {
+  it("does not record the stale selection again on the click that follows it, nor a later plain click", () => {
     const { win, doc, drafts, q } = setup();
     const p = q('section[aria-label="Order notes"] p');
     press(win, p);
     setSelection(doc, textNode(p), 0, textNode(p), 20);
     release(win, p);
     mouse(win, p, "click");
-    click(win, q("#export-btn")); // Chrome keeps the page selection when a button is clicked
-    expect(drafts.map((d) => d.gesture)).toEqual(["select", "click"]);
+    click(win, q("#export-btn")); // Chrome keeps the page selection when a button is clicked; still a plain click
+    expect(drafts.map((d) => d.gesture)).toEqual(["select"]);
   });
 
   it("turns a double-clicked word into a selection", () => {
@@ -275,8 +274,8 @@ describe("selection capture (plan step 6)", () => {
     const selects = drafts.filter((d) => d.gesture === "select");
     expect(selects).toHaveLength(1);
     expect(selects[0]).toMatchObject({ atStart: 1_200, atEnd: 1_250, selection: { text: "Bulk" } });
-    // The first click of a double-click cannot be known in advance, so it stays a click.
-    expect(drafts.map((d) => d.gesture)).toEqual(["click", "select"]);
+    // The first click of a double-click is a plain click; it is not recorded.
+    expect(drafts.map((d) => d.gesture)).toEqual(["select"]);
   });
 
   it("catches a word selected only after dblclick, without duplicates", () => {
@@ -318,14 +317,14 @@ describe("selection capture (plan step 6)", () => {
     expect(drafts[0]?.selection?.text).toMatch(/^Orders Export Print Refresh .* \$210\.25 Delete Notes Orders$/);
   });
 
-  it("ignores a drag inside a text field (no visible text selected)", () => {
+  it("ignores a drag inside a text field (no visible text selected), and the click that follows records nothing", () => {
     const { win, doc, drafts, q } = setup();
     const textarea = q<HTMLTextAreaElement>("#comment");
     press(win, textarea);
     setSelection(doc, textNode(textarea), 0, textNode(textarea), 7);
     release(win, textarea);
     mouse(win, textarea, "click");
-    expect(drafts.map((d) => [d.gesture, d.element.tag, d.selection])).toEqual([["click", "textarea", undefined]]);
+    expect(drafts).toEqual([]);
   });
 });
 

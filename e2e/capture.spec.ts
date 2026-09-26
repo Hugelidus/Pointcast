@@ -161,9 +161,8 @@ async function record(
 
   const rows = app.locator("#orders-table tbody tr");
   await expect(rows).toHaveCount(4);
-  await scenario.gesture({ label: "click Delete on #1001", gesture: "click", element: { tag: "button", text: "Delete" } }, () =>
-    rows.nth(0).getByRole("button", { name: "Delete" }).click(),
-  );
+  // Plain click: no longer recorded (D7, 2026-09-26), but the app still reacts normally.
+  await rows.nth(0).getByRole("button", { name: "Delete" }).click();
   await expect(rows).toHaveCount(3);
   await expect(app.getByRole("cell", { name: "#1001" })).toHaveCount(0);
 
@@ -185,23 +184,16 @@ async function record(
   expect(new URL(app.url()).pathname).toBe("/index.html");
   expect(await popup.evaluate(() => chrome.downloads.search({}))).toEqual([]);
 
-  await scenario.gesture({ label: "click the Customers link", gesture: "click", element: { tag: "a", text: "Customers" } }, () =>
-    customers.click(),
-  );
+  // Plain clicks below: none of them are recorded (D7, 2026-09-26); the app still reacts and
+  // navigates normally, exactly as if pointcast were not there.
+  await customers.click();
   await scenario.waitForPage("/other.html");
 
-  await scenario.gesture({ label: "click View orders", gesture: "click", element: { tag: "button", text: "View orders" } }, () =>
-    app.getByRole("button", { name: "View orders" }).first().click(),
-  );
-  await scenario.gesture({ label: "click the SPA demo link", gesture: "click", element: { tag: "a", text: "SPA demo" } }, () =>
-    app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "SPA demo" }).click(),
-  );
+  await app.getByRole("button", { name: "View orders" }).first().click();
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "SPA demo" }).click();
   await scenario.waitForPage("/spa.html");
 
-  // The click that changes the route is recorded before the app handles it, on the old URL.
-  await scenario.gesture({ label: "click Reports (route change)", gesture: "click", element: { tag: "button", text: "Reports" } }, () =>
-    app.getByRole("button", { name: "Reports" }).click(),
-  );
+  await app.getByRole("button", { name: "Reports" }).click();
   await app.waitForURL((u) => u.search === "?view=/reports");
   await scenario.gesture({ label: "Alt+click the Status header", gesture: "point", element: { tag: "th", text: "Status" } }, () =>
     app.getByRole("columnheader", { name: "Status" }).click({ modifiers: ["Alt"] }),

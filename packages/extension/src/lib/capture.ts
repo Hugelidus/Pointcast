@@ -65,9 +65,9 @@ function isPointcastUi(el: Element | null): boolean {
  * Starts recording pointing gestures in `doc` and returns a function that stops it (D7):
  * - Alt+click → `point`; the whole press is cancelled so the app never reacts and Chrome
  *   neither follows nor downloads a link.
- * - Plain click → `click`; the app reacts normally.
- * - Drag or double-click text selection → `select` from press to release; the click the
- *   browser fires after the release is not recorded again.
+ * - Drag or double-click text selection → `select` from press to release.
+ * - Plain click → nothing is recorded; the click reaches the app untouched, exactly as if
+ *   pointcast were not there (only deliberate gestures are captured, see D7).
  * Listeners sit on window in the capture phase, so they run before any app listener and an
  * app calling stopPropagation cannot hide events from them.
  */
@@ -89,7 +89,6 @@ export function startCapture(
   let altGesture = false;
   let selectionAtPress: RangeSnapshot | undefined;
   let selectEmitted = false;
-  let suppressNextClick = false;
 
   const url = (): string => redactUrl(win.location.href);
 
@@ -106,7 +105,6 @@ export function startCapture(
     // (drag or double-click) can be told apart from one left over from earlier.
     selectionAtPress = snapshotSelection(doc);
     selectEmitted = false;
-    suppressNextClick = false;
   };
 
   const onPress = (event: MouseEvent): void => {
@@ -151,7 +149,6 @@ export function startCapture(
       container,
     );
     selectEmitted = true;
-    suppressNextClick = true;
   };
 
   const onRelease = (event: MouseEvent): void => {
@@ -169,17 +166,15 @@ export function startCapture(
     const target = eventElement(event);
     if (target === null || isPointcastUi(target)) return;
     const pointing = altGesture || event.altKey;
-    const afterSelection = suppressNextClick;
     phase = "idle";
     altGesture = false;
-    suppressNextClick = false;
 
+    // A plain click is not recorded at all (product decision 2026-09-26, D7): it must reach the
+    // app exactly as if pointcast were not there, so nothing here may cancel or describe it.
     if (pointing) {
       // Cancel before describing: if describing ever threw, the click must still not execute.
       cancel(event);
       emitElementEvent("point", target, settings.now());
-    } else if (!afterSelection) {
-      emitElementEvent("click", target, settings.now());
     }
   };
 

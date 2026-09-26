@@ -74,17 +74,24 @@ describe("createCaptureController", () => {
     const { win, doc, controller, calls, drafts } = setup();
     controller.start();
     click(win, doc.getElementById("export-btn") as Element, true);
-    click(win, doc.getElementById("orders-title") as Element);
-    expect(calls).toEqual(["send:point", "flash:button", "send:click", "flash:h1"]);
+    click(win, doc.getElementById("orders-title") as Element, true);
+    expect(calls).toEqual(["send:point", "flash:button", "send:point", "flash:h1"]);
     expect(drafts[0]?.element.selector).toBe("#export-btn");
+  });
+
+  it("does not send or flash anything for a plain click", () => {
+    const { win, doc, controller, calls } = setup();
+    controller.start();
+    click(win, doc.getElementById("orders-title") as Element);
+    expect(calls).toEqual([]);
   });
 
   it("starts only once, however many times recording is reported", () => {
     const { win, doc, controller, calls } = setup();
     controller.start();
     controller.start();
-    click(win, doc.getElementById("orders-title") as Element);
-    expect(calls).toEqual(["send:click", "flash:h1"]);
+    click(win, doc.getElementById("orders-title") as Element, true);
+    expect(calls).toEqual(["send:point", "flash:h1"]);
   });
 
   it("points without executing while started, and gives Alt+click back to the app when stopped", () => {
@@ -104,7 +111,7 @@ describe("createCaptureController", () => {
     const { win, doc, controller, drafts } = setup(flashElement);
     controller.start();
     createIndicator(doc).show();
-    click(win, doc.getElementById("export-btn") as Element);
+    click(win, doc.getElementById("export-btn") as Element, true);
 
     const ui = Array.from(doc.querySelectorAll(`[${UI_ATTRIBUTE}]`));
     expect(ui.map((el) => el.getAttribute(UI_ATTRIBUTE)).sort()).toEqual(["flash", "indicator"]);
@@ -115,7 +122,7 @@ describe("createCaptureController", () => {
     expect(drafts.map((d) => d.element.selector)).toEqual(["#export-btn"]);
 
     // Describing the whole document does not mention them either.
-    click(win, doc.documentElement);
+    click(win, doc.documentElement, true);
     const html = drafts.at(-1);
     expect(html?.element.tag).toBe("html");
     // Both UI hosts are the last children of <html>; without the exclusion they would show up

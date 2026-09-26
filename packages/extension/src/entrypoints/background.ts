@@ -6,8 +6,10 @@ import {
   recoverInterruptedTransition,
   startRecording,
   stopRecording,
+  toggleRecording,
 } from "../background/commands";
 import { attachToOpenTabs, attachToTab } from "../background/content-scripts";
+import { createShortcutHandler } from "../background/shortcut";
 import { listenFor } from "../messages";
 import { readState } from "../state-store";
 
@@ -35,11 +37,21 @@ export default defineBackground(() => {
       case "get-state":
         return readState();
       case "event-count":
-        await recordEventCount(message.count);
+        await recordEventCount(message.count, message.lastEvent);
         return null;
       case "attach-tab":
         return attachToTab(message.tabId);
     }
+  });
+
+  // The Record/Stop keyboard shortcut (chrome://extensions/shortcuts). Chrome wakes a stopped
+  // worker for it, so it must be registered here, in the first turn, like the listeners above.
+  const onShortcut = createShortcutHandler(async () => {
+    await recovered;
+    return toggleRecording();
+  });
+  browser.commands.onCommand.addListener((command) => {
+    void onShortcut(command);
   });
 
   // Install, update and reload (including every `wxt dev` rebuild): pages that were already open

@@ -39,6 +39,9 @@ body {
 main { display: grid; gap: 12px; padding: 14px; }
 
 header { display: flex; align-items: center; justify-content: space-between; }
+.brand { display: inline-flex; align-items: center; gap: 6px; }
+/* The 32 px icon drawn at 16 CSS px stays sharp on high-density screens. */
+.brand img { display: block; }
 
 .status { font-size: 12px; color: var(--muted); }
 .status[data-status="recording"] { color: var(--rec); font-weight: 600; }
@@ -65,6 +68,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 .message.error { color: var(--error); }
 
 .hint { margin: 0; font-size: 11px; color: var(--muted); }
+
+/* The last captured element: "Last: button «Export» · Alt+click". */
+.last-event { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 
 /* Whether the active tab is captured: a dot in the tone's color, then the text. */
 .tab-status { margin: 0; font-size: 12px; display: flex; gap: 6px; align-items: baseline; }

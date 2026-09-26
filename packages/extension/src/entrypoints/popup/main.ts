@@ -1,9 +1,10 @@
 import { browser } from "wxt/browser";
 import { isLocalDevUrl } from "../../hosts";
 import { sendMessage, type TabCapture } from "../../messages";
-import { formatElapsed, popupView, tabCaptureView } from "../../popup/view";
-import { IDLE_STATE, type RecorderState } from "../../recorder-state";
-import { readEventCount, readState, watchStore } from "../../state-store";
+import { formatElapsed, lastEventText, popupView, shortcutHint, tabCaptureView } from "../../popup/view";
+import { IDLE_STATE, toggleCommand, type RecorderState } from "../../recorder-state";
+import { TOGGLE_RECORDING_COMMAND } from "../../shortcut";
+import { readEventCount, readLastEvent, readState, watchStore } from "../../state-store";
 
 function byId<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -17,10 +18,14 @@ const eventsEl = byId("events");
 const toggleEl = byId<HTMLButtonElement>("toggle");
 const messageEl = byId("message");
 const tabStatusEl = byId("tab-status");
+const lastEventEl = byId("last-event");
+const shortcutEl = byId("shortcut");
 
 // The popup only mirrors storage; the service worker owns every transition. These copies
 // are fine here: the popup is rebuilt from storage each time it opens.
 let state: RecorderState = IDLE_STATE;
+/** The recorder's summary of the last captured event. */
+let lastEvent: string | undefined;
 let commandPending = false;
 /** Undefined until the service worker has checked the tab. */
 let tabCapture: TabCapture | undefined;
@@ -50,7 +55,27 @@ function render(): void {
   const tab = tabCaptureView(tabCapture, state);
   tabStatusEl.textContent = tab.text;
   tabStatusEl.dataset["tone"] = tab.tone;
+  const last = lastEventText(state, lastEvent);
+  lastEventEl.hidden = last === null;
+  lastEventEl.textContent = last ?? "";
   renderElapsed();
+}
+
+/**
+ * Shows the Record/Stop shortcut as Chrome has it now: the user may have changed or removed it
+ * in chrome://extensions/shortcuts, so the manifest's suggestion could be wrong.
+ */
+async function renderShortcut(): Promise<void> {
+  let text: string | null = null;
+  try {
+    const command = (await browser.commands.getAll()).find((c) => c.name === TOGGLE_RECORDING_COMMAND);
+    // Chrome reports an unbound command with a blank shortcut.
+    text = shortcutHint(command === undefined ? undefined : (command.shortcut ?? ""));
+  } catch (error) {
+    console.error("[pointcast] could not read the keyboard shortcuts", error);
+  }
+  shortcutEl.hidden = text === null;
+  shortcutEl.textContent = text ?? "";
 }
 
 /**
@@ -96,7 +121,7 @@ async function checkTab(): Promise<void> {
 toggleEl.addEventListener("click", async () => {
   commandPending = true;
   render();
-  const type = state.status === "recording" ? "stop" : "start";
+  const type = toggleCommand(state);
   try {
     const result = await sendMessage({ to: "background", type });
     commandPending = false;
@@ -116,12 +141,15 @@ watchStore((changes) => {
     if (statusChanged) void checkTab();
   }
   if (changes.eventCount !== undefined) eventsEl.textContent = String(changes.eventCount);
+  if (changes.lastEvent !== undefined) lastEvent = changes.lastEvent ?? undefined;
   render();
 });
 
-const [initialState, initialCount] = await Promise.all([readState(), readEventCount()]);
+const [initialState, initialCount, initialLastEvent] = await Promise.all([readState(), readEventCount(), readLastEvent()]);
 state = initialState;
+lastEvent = initialLastEvent;
 eventsEl.textContent = String(initialCount);
 render();
 void checkTab();
+void renderShortcut();
 setInterval(renderElapsed, 250);

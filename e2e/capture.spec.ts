@@ -156,6 +156,8 @@ async function record(
   await expect(app.locator('[data-pointcast-ui="flash"]')).toHaveCount(1);
   await expect(app.locator('[data-pointcast-ui="flash"]')).toHaveCount(0);
   await expect(app.locator("#toast")).toHaveText("");
+  // The popup confirms what landed, from the described element (not a synthetic draft).
+  await expect(popup.locator("#last-event")).toHaveText("Last: button «Export» · Alt+click");
 
   const rows = app.locator("#orders-table tbody tr");
   await expect(rows).toHaveCount(4);
@@ -172,7 +174,7 @@ async function record(
   await expect(rows).toHaveCount(3);
   await expect(app.getByRole("cell", { name: "#1002" })).toHaveCount(1);
 
-  if (canary) await privacyCanary(scenario);
+  if (canary) await privacyCanary(scenario, popup);
 
   const customers = app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Customers" });
   await scenario.gesture({ label: "Alt+click the Customers link", gesture: "point", element: { tag: "a", text: "Customers" } }, () =>
@@ -221,7 +223,7 @@ async function record(
  * (a drag inside an input selects nothing in the document) is not what this test is about.
  * The instructions aside quotes the canary on purpose and is never touched.
  */
-async function privacyCanary(scenario: Scenario): Promise<void> {
+async function privacyCanary(scenario: Scenario, popup: Page): Promise<void> {
   const { page } = scenario;
   for (const id of ["password", "api-token", "card-number"]) {
     const field = page.locator(`#${id}`);
@@ -234,6 +236,10 @@ async function privacyCanary(scenario: Scenario): Promise<void> {
   }
   for (const css of ["#display-name", "#password", "#api-token", "#card-number", "#comment", ".private-note"]) {
     await page.locator(css).click({ modifiers: ["Alt"] });
+    if (css === "#password") {
+      // A sensitive element is summarized by tag and label only: never its value (D8).
+      await expect(popup.locator("#last-event")).toHaveText("Last: input «Password» · Alt+click");
+    }
   }
   await page.locator("#settings-form").click({ modifiers: ["Alt"], position: { x: 2, y: 2 } });
   await page.locator("#display-name").click();

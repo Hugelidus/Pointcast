@@ -37,6 +37,13 @@ export const STATE_KEY = "recorder";
  */
 export const EVENT_COUNT_KEY = "eventCount";
 
+/**
+ * chrome.storage.session key holding a one-line summary of the last captured event
+ * ("button «Export» · Alt+click"), written together with the count; null after a new recording
+ * started. Built by the recorder from the sanitized event (offscreen/event-summary.ts).
+ */
+export const LAST_EVENT_KEY = "lastEvent";
+
 export const IDLE_STATE: RecorderState = { status: "idle" };
 
 /** Storage may hold anything (or nothing, after a browser restart); fall back to idle. */
@@ -49,4 +56,17 @@ export function parseState(value: unknown): RecorderState {
 
 export function isRecording(state: RecorderState): boolean {
   return state.status === "recording";
+}
+
+/**
+ * The command the Record/Stop button sends in this state, and so also the keyboard shortcut.
+ * In a busy state the service worker refuses a start, so neither path can start a second recording.
+ */
+export function toggleCommand(state: RecorderState): "start" | "stop" {
+  return state.status === "recording" ? "stop" : "start";
+}
+
+/** The stored summary, or undefined when there is none (cleared, never set, or malformed). */
+export function parseLastEvent(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
 }

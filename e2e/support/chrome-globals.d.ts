@@ -19,6 +19,13 @@ declare namespace chrome {
   namespace action {
     function getBadgeText(details: object): Promise<string>;
   }
+  namespace commands {
+    interface Command {
+      name?: string;
+      shortcut?: string;
+    }
+    function getAll(): Promise<Command[]>;
+  }
   namespace runtime {
     function sendMessage(message: unknown): Promise<unknown>;
     function reload(): void;

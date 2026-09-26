@@ -1,5 +1,6 @@
 import { defineConfig } from "wxt";
 import { LOCAL_HOST_MATCHES } from "./src/hosts";
+import { SUGGESTED_TOGGLE_SHORTCUT, TOGGLE_RECORDING_COMMAND } from "./src/shortcut";
 
 export default defineConfig({
   srcDir: "src",
@@ -17,5 +18,12 @@ export default defineConfig({
     permissions: ["storage", "offscreen", "downloads", "scripting"],
     host_permissions: [...LOCAL_HOST_MATCHES],
     action: { default_title: "pointcast" },
+    // Record/Stop without opening the popup; the service worker handles it (background/shortcut.ts).
+    commands: {
+      [TOGGLE_RECORDING_COMMAND]: {
+        suggested_key: { default: SUGGESTED_TOGGLE_SHORTCUT },
+        description: "Start or stop recording",
+      },
+    },
   },
 });

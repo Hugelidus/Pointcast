@@ -9,17 +9,19 @@
 <body>
   <main>
     <header>
-      <strong>pointcast</strong>
+      <strong class="brand"><img src="/icon/32.png" alt="" width="16" height="16">pointcast</strong>
       <span id="status" class="status" data-status="idle">Idle</span>
     </header>
     <dl class="stats">
       <div><dt>Time</dt><dd id="elapsed">00:00</dd></div>
       <div><dt>Events</dt><dd id="events">0</dd></div>
     </dl>
+    <p id="last-event" class="last-event" role="status" hidden></p>
     <p id="tab-status" class="tab-status" data-tone="muted" role="status">Checking this tab…</p>
     <button id="toggle" type="button" class="record">Record</button>
     <p id="message" class="message" role="status" hidden></p>
     <p class="hint">Alt+click points at an element without clicking it.</p>
+    <p id="shortcut" class="hint" hidden></p>
   </main>
   <script type="module" src="./main.ts"></script>
 </body>

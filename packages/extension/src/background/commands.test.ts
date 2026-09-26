@@ -59,6 +59,7 @@ vi.mock("./offscreen-document", () => ({
 }));
 
 const commands = await import("./commands");
+const { browser } = await import("wxt/browser");
 
 const T0 = new Date(2026, 8, 26, 18, 30, 5, 500).getTime();
 const BASE_ID = formatSessionId(new Date(T0));
@@ -88,6 +89,7 @@ beforeEach(() => {
   fake.sendMessage.mockReset();
   fake.attachToOpenTabs.mockReset();
   fake.attachToOpenTabs.mockResolvedValue([]);
+  vi.mocked(browser.tabs.create).mockClear();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -174,6 +176,62 @@ describe("startRecording", () => {
     await vi.advanceTimersByTimeAsync(commands.START_TIMEOUT_MS);
     expect(await result).toMatchObject({ ok: false });
     expect(state().status).toBe("idle");
+  });
+
+  it("starts with no events: the count and the previous recording's last event are cleared", async () => {
+    fake.storage.set("eventCount", 7);
+    fake.storage.set("lastEvent", "button «Export» · Alt+click");
+    fake.sendMessage.mockResolvedValue({ ok: true, t0: T0 });
+
+    await commands.startRecording();
+    expect(fake.storage.get("eventCount")).toBe(0);
+    expect(fake.storage.get("lastEvent")).toBeNull();
+  });
+});
+
+describe("recordEventCount", () => {
+  it("stores the count and the last event together while recording", async () => {
+    fake.storage.set("recorder", { status: "recording", t0: T0 });
+    await commands.recordEventCount(3, "th «Quantity» · selection");
+    expect(fake.storage.get("eventCount")).toBe(3);
+    expect(fake.storage.get("lastEvent")).toBe("th «Quantity» · selection");
+  });
+
+  it("ignores a late report once the recording is being saved", async () => {
+    fake.storage.set("recorder", { status: "stopping", t0: T0 });
+    await commands.recordEventCount(3, "th «Quantity» · selection");
+    expect(fake.storage.has("eventCount")).toBe(false);
+    expect(fake.storage.has("lastEvent")).toBe(false);
+  });
+});
+
+describe("toggleRecording (keyboard shortcut)", () => {
+  it("starts when idle and stops while recording, like the popup's button", async () => {
+    fake.sendMessage.mockResolvedValue({ ok: true, t0: T0 });
+    expect(await commands.toggleRecording()).toEqual({ ok: true });
+    expect(state()).toEqual({ status: "recording", t0: T0 });
+
+    recorderStops();
+    expect(await commands.toggleRecording()).toEqual({ ok: true });
+    expect(state()).toEqual({ status: "idle", lastSessionId: BASE_ID });
+    expect(fake.sendMessage.mock.calls.map(([message]) => message.type)).toEqual(["recorder-start", "recorder-stop"]);
+  });
+
+  it("opens the permission page when the microphone is denied, like the popup's Record", async () => {
+    fake.sendMessage.mockResolvedValue({ ok: false, reason: "microphone-denied", error: "Permission denied" });
+
+    expect(await commands.toggleRecording()).toEqual({ ok: false, error: "Permission denied" });
+    expect(browser.tabs.create).toHaveBeenCalledWith({ url: "/permission.html" });
+    expect(state()).toEqual({ status: "idle", error: "Permission denied" });
+  });
+
+  it("changes nothing while starting or saving", async () => {
+    for (const busy of [{ status: "starting" }, { status: "stopping", t0: T0, sessionId: BASE_ID }] as RecorderState[]) {
+      fake.storage.set("recorder", busy);
+      expect(await commands.toggleRecording()).toEqual({ ok: false, error: `Cannot start while ${busy.status}.` });
+      expect(state()).toEqual(busy);
+    }
+    expect(fake.sendMessage).not.toHaveBeenCalled();
   });
 });
 

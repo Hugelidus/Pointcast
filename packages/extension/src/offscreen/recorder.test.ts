@@ -26,6 +26,7 @@ vi.mock("./microphone-recording", () => ({
 }));
 
 const { Recorder } = await import("./recorder");
+const { sendMessage } = await import("../messages");
 
 const draft: CapturedEventDraft = {
   gesture: "point",
@@ -49,6 +50,19 @@ async function savedSession(result: RecorderStopResult): Promise<SessionFile> {
   if (!result.ok) throw new Error(result.error);
   return JSON.parse(await (await fetch(result.sessionUrl)).text()) as SessionFile;
 }
+
+describe("Recorder capture", () => {
+  it("reports the count and a summary of the event it accepted, for the popup", async () => {
+    vi.mocked(sendMessage).mockClear();
+    const recorder = await recordOneEvent();
+    await recorder.handle({ to: "offscreen", type: "capture-event", draft: { ...draft, gesture: "click" } });
+
+    expect(vi.mocked(sendMessage).mock.calls.map(([message]) => message)).toEqual([
+      { to: "background", type: "event-count", count: 1, lastEvent: "button «Export» · Alt+click" },
+      { to: "background", type: "event-count", count: 2, lastEvent: "button «Export» · click" },
+    ]);
+  });
+});
 
 describe("Recorder stop", () => {
   beforeEach(() => {

@@ -34,6 +34,26 @@ export function popupView(state: RecorderState): PopupView {
   };
 }
 
+/**
+ * "Last: button «Export» · Alt+click" while recording, so the user can confirm a gesture landed
+ * without opening the files; null (hidden) otherwise. `lastEvent` is the recorder's summary.
+ */
+export function lastEventText(state: RecorderState, lastEvent: string | undefined): string | null {
+  return state.status === "recording" && lastEvent ? `Last: ${lastEvent}` : null;
+}
+
+/**
+ * The line about the Record/Stop keyboard shortcut. `shortcut` is the binding Chrome reports for
+ * the command (chrome.commands.getAll): "" when there is none, because the user removed it or
+ * another extension already had the suggested keys; undefined when it is not known, which hides
+ * the line.
+ */
+export function shortcutHint(shortcut: string | undefined): string | null {
+  if (shortcut === undefined) return null;
+  if (shortcut === "") return "No keyboard shortcut for Record/Stop: set one in chrome://extensions/shortcuts.";
+  return `${shortcut} starts or stops recording without opening this popup.`;
+}
+
 /** mm:ss, or h:mm:ss past one hour. Negative input (clock skew) shows as zero. */
 export function formatElapsed(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));

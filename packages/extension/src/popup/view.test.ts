@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatElapsed, popupView, tabCaptureView } from "./view";
+import { formatElapsed, lastEventText, popupView, shortcutHint, tabCaptureView } from "./view";
 
 describe("popupView", () => {
   it("offers Record when idle and Stop while recording", () => {
@@ -68,6 +68,37 @@ describe("tabCaptureView", () => {
       tone: "error",
     });
     expect(tabCaptureView(capture, idle).tone).toBe("warning");
+  });
+});
+
+describe("lastEventText", () => {
+  it("shows the last captured element while recording", () => {
+    expect(lastEventText({ status: "recording", t0: 1 }, "button «Export» · Alt+click")).toBe(
+      "Last: button «Export» · Alt+click",
+    );
+  });
+
+  it("shows nothing before the first event, or when not recording", () => {
+    expect(lastEventText({ status: "recording", t0: 1 }, undefined)).toBeNull();
+    for (const status of ["idle", "starting", "stopping"] as const) {
+      expect(lastEventText({ status }, "button «Export» · Alt+click")).toBeNull();
+    }
+  });
+});
+
+describe("shortcutHint", () => {
+  it("names the binding as Chrome reports it: localized, per platform, or as the user changed it", () => {
+    expect(shortcutHint("Alt+Shift+S")).toBe("Alt+Shift+S starts or stops recording without opening this popup.");
+    expect(shortcutHint("Alt+Mayús+S")).toBe("Alt+Mayús+S starts or stops recording without opening this popup.");
+    expect(shortcutHint("⌥⇧S")).toBe("⌥⇧S starts or stops recording without opening this popup.");
+  });
+
+  it("says where to set one when the command has no binding", () => {
+    expect(shortcutHint("")).toBe("No keyboard shortcut for Record/Stop: set one in chrome://extensions/shortcuts.");
+  });
+
+  it("hides the line when the command is unknown", () => {
+    expect(shortcutHint(undefined)).toBeNull();
   });
 });
 

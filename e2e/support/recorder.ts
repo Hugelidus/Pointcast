@@ -8,11 +8,14 @@ import { assertSessionFile } from "./session-schema";
 import { readWav, type WavInfo } from "./wav-file";
 
 /** Reads the recorder state exactly as the extension stores it (chrome.storage.session). */
-export async function readRecorder(extensionPage: Page): Promise<{ state: RecorderState; eventCount: number }> {
-  const stored = await extensionPage.evaluate(() => chrome.storage.session.get(["recorder", "eventCount"]));
+export async function readRecorder(
+  extensionPage: Page,
+): Promise<{ state: RecorderState; eventCount: number; lastEvent: string | null }> {
+  const stored = await extensionPage.evaluate(() => chrome.storage.session.get(["recorder", "eventCount", "lastEvent"]));
   return {
     state: (stored["recorder"] as RecorderState | undefined) ?? { status: "idle" },
     eventCount: (stored["eventCount"] as number | undefined) ?? 0,
+    lastEvent: (stored["lastEvent"] as string | null | undefined) ?? null,
   };
 }
 

@@ -105,6 +105,36 @@ export async function disableAndEnableExtension(context: BrowserContext, extensi
 }
 
 /**
+ * Sets the keyboard shortcut of one of the extension's commands, or removes it with "", as the
+ * user does in chrome://extensions/shortcuts (this is the API behind that page). `keybinding`
+ * uses that page's format, e.g. "Alt+Shift+P".
+ */
+export async function setCommandShortcut(
+  context: BrowserContext,
+  extensionId: string,
+  commandName: string,
+  keybinding: string,
+): Promise<void> {
+  const page = await context.newPage();
+  try {
+    await page.goto("chrome://extensions/shortcuts");
+    await page.evaluate(
+      ([id, name, keys]) => {
+        const api = (
+          globalThis as unknown as {
+            chrome: { developerPrivate: { updateExtensionCommand(update: object): Promise<void> } };
+          }
+        ).chrome.developerPrivate;
+        return api.updateExtensionCommand({ extensionId: id, commandName: name, keybinding: keys });
+      },
+      [extensionId, commandName, keybinding] as const,
+    );
+  } finally {
+    await page.close();
+  }
+}
+
+/**
  * Counts content script starts from now on, in the page's main world. Every copy of a WXT
  * content script announces itself with a DOM event on `document` when it starts (that is how
  * older copies learn they must stop), and DOM events are visible to every world of the page.

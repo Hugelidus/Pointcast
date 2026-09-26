@@ -9,6 +9,7 @@ import {
 import { formatElapsed } from "../popup/view";
 import { recordingToWav } from "./audio";
 import { EventLog } from "./event-log";
+import { summarizeEvent } from "./event-summary";
 import { MicrophoneDeniedError, MicrophoneRecording } from "./microphone-recording";
 import { AUDIO_FILE, RAW_AUDIO_FILE_NAME, buildSessionFile } from "./session-file";
 
@@ -124,10 +125,13 @@ export class Recorder {
   #capture(draft: CapturedEventDraft): CaptureEventResult {
     if (!this.#active) return { accepted: false };
     const event = this.#active.log.add(draft);
-    // Fire and forget: the count is only for the popup; losing one update is harmless.
-    sendMessage({ to: "background", type: "event-count", count: this.#active.log.events.length }).catch(
-      () => undefined,
-    );
+    // Fire and forget: the count and the summary are only for the popup; losing one update is harmless.
+    sendMessage({
+      to: "background",
+      type: "event-count",
+      count: this.#active.log.events.length,
+      lastEvent: summarizeEvent(event),
+    }).catch(() => undefined);
     return { accepted: true, id: event.id };
   }
 }

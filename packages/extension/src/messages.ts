@@ -2,6 +2,7 @@
  * Typed message protocol between the extension contexts.
  *
  *   popup ───────── start / stop / attach-tab ─▶ service worker ── recorder-start / recorder-stop ──▶ offscreen
+ *   keyboard shortcut (chrome.commands) ──────▶ service worker (same start / stop as the popup)
  *   content script ─ get-state ───────────────▶ service worker ◀── event-count ───────────────────── offscreen
  *   content script ─ capture-event (draft) ───────────────────────────────────────────────────────▶ offscreen
  *   service worker ─ ping (one tab) ──────────▶ content script
@@ -28,8 +29,11 @@ export type BackgroundMessage =
   | { to: "background"; type: "start" }
   | { to: "background"; type: "stop" }
   | { to: "background"; type: "get-state" }
-  /** Sent by the offscreen document after it accepts an event. */
-  | { to: "background"; type: "event-count"; count: number }
+  /**
+   * Sent by the offscreen document after it accepts an event. `lastEvent` is that event in one
+   * short line for the popup ("button «Export» · Alt+click"), built from the sanitized event.
+   */
+  | { to: "background"; type: "event-count"; count: number; lastEvent: string }
   /**
    * Sent by the popup for the active tab: makes sure a live content script runs there when the
    * tab is on a local dev host (injecting one if needed), and says whether the tab is captured.

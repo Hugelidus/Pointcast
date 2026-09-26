@@ -1,8 +1,8 @@
 import { browser } from "wxt/browser";
 import { sendMessage, type CommandResult } from "../messages";
-import type { RecorderState } from "../recorder-state";
+import { toggleCommand, type RecorderState } from "../recorder-state";
 import { formatSessionId, nextFreeSessionId } from "../session-id";
-import { readState, writeEventCount, writeState } from "../state-store";
+import { readState, resetCapturedEvents, writeCapturedEvent, writeEventCount, writeState } from "../state-store";
 import { showBadge } from "./badge";
 import { attachToOpenTabs } from "./content-scripts";
 import { closeOffscreenDocument, ensureOffscreenDocument, hasOffscreenDocument } from "./offscreen-document";
@@ -58,7 +58,7 @@ export async function startRecording(): Promise<CommandResult> {
   if (state.status !== "idle") return { ok: false, error: `Cannot start while ${state.status}.` };
 
   await setState({ ...idle(state), status: "starting" });
-  await writeEventCount(0);
+  await resetCapturedEvents();
   // Every local tab gets a live content script before the recording is reported as started:
   // a tab opened before the extension was (re)loaded would otherwise capture nothing (D6).
   // Runs alongside the recorder start, so it normally adds no delay (at most ATTACH_TIMEOUT_MS,
@@ -194,8 +194,16 @@ export async function recoverInterruptedTransition(): Promise<void> {
   await setState(idle(state, { error: "The recording was lost: the extension was restarted while saving it." }));
 }
 
-/** The offscreen document reports each accepted event; the popup shows the count. */
-export async function recordEventCount(count: number): Promise<void> {
-  // Written under its own key, so this cannot race with the status changes above.
-  if ((await readState()).status === "recording") await writeEventCount(count);
+/**
+ * The keyboard shortcut: the same command the popup's Record/Stop button sends in this state
+ * (toggleCommand), so a start still opens the permission page when the microphone is denied.
+ */
+export async function toggleRecording(): Promise<CommandResult> {
+  return toggleCommand(await readState()) === "stop" ? stopRecording() : startRecording();
+}
+
+/** The offscreen document reports each accepted event; the popup shows the count and the last event. */
+export async function recordEventCount(count: number, lastEvent: string): Promise<void> {
+  // Written under their own keys, so this cannot race with the status changes above.
+  if ((await readState()).status === "recording") await writeCapturedEvent(count, lastEvent);
 }

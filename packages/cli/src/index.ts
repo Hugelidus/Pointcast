@@ -6,6 +6,7 @@ import { parseCommandLine, USAGE, type CliCommand } from "./args";
 import { readAudioSamples } from "./audio/read-audio";
 import { resolveAudioTarget } from "./audio-target";
 import { CliError } from "./errors";
+import { copyMarkdownToClipboard } from "./process/clipboard";
 import { resolveSessionDir } from "./process/discover";
 import { runProcess } from "./process/run";
 import { createEngine } from "./transcribe";
@@ -101,6 +102,30 @@ async function runProcessCommand(command: Extract<CliCommand, { command: "proces
   } else {
     log(`wrote ${result.sessionMdPath}`);
   }
+  await logClipboardOutcome(command, result.markdown);
+}
+
+/**
+ * Paste-ready by default: the whole point is skipping the manual "open session.md, select all,
+ * copy" before pasting into a coding agent. `--stdout` already puts the Markdown where the user
+ * is piping it, so copying too would be redundant; `--no-copy` opts out entirely. Any other skip
+ * (no clipboard tool found, the tool errored) is decided by clipboard.ts; either way this never
+ * throws — failing to copy must never fail `process` itself.
+ */
+async function logClipboardOutcome(
+  command: Extract<CliCommand, { command: "process" }>,
+  markdown: string,
+): Promise<void> {
+  if (command.toStdout) {
+    log("did not copy to clipboard (--stdout)");
+    return;
+  }
+  if (command.noCopy) {
+    log("did not copy to clipboard (--no-copy)");
+    return;
+  }
+  const outcome = await copyMarkdownToClipboard({ markdown });
+  log(outcome.copied ? "copied to clipboard" : `did not copy to clipboard (${outcome.reason})`);
 }
 
 main().catch((error: unknown) => {

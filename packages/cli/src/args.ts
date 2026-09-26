@@ -14,7 +14,7 @@ export interface EngineChoice {
 export type CliCommand =
   | { command: "usage"; exitCode: number }
   | ({ command: "transcribe"; target: string } & EngineChoice)
-  | ({ command: "process"; target?: string; dir?: string; force: boolean; toStdout: boolean } & EngineChoice);
+  | ({ command: "process"; target?: string; dir?: string; force: boolean; toStdout: boolean; noCopy?: boolean } & EngineChoice);
 
 /**
  * Turns argv (without the node and script paths) into a command. Pure, so the whole command
@@ -35,6 +35,7 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
         dir: { type: "string" },
         force: { type: "boolean", default: false },
         stdout: { type: "boolean", default: false },
+        "no-copy": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -82,6 +83,9 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
         ...(values.dir !== undefined ? { dir: values.dir } : {}),
         force: values.force,
         toStdout: values.stdout,
+        // Only present when true, like model/language/threads/dir above: existing tests assert
+        // the full parsed object with toEqual, so an always-present field would break them.
+        ...(values["no-copy"] ? { noCopy: true } : {}),
         ...choice,
       };
     default:
@@ -115,6 +119,9 @@ export const USAGE = [
   "  --dir <path>             process: folder to find the latest session in",
   "  --force                  process: re-transcribe even if words.json exists",
   "  --stdout                 process: write the Markdown to stdout instead of session.md",
+  "  --no-copy                process: do not copy the Markdown to the clipboard",
+  "                           (copying is skipped automatically with --stdout, or when no",
+  "                           clipboard tool is found)",
   "  -h, --help               Show this help",
   "",
   "Environment: POINTCAST_DIR, POINTCAST_LANGUAGE; for --engine openai: POINTCAST_API_BASE,",

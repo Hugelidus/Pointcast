@@ -7,9 +7,10 @@ coverage/
 .output/
 .wxt/
 
-# Local recording sessions (audio + events) — may contain your voice and app data
-sessions/
-recordings/
+# Local recording sessions (audio + events) — may contain your voice and app data.
+# Anchored to the repo root so the synthetic test sessions in fixtures/sessions/ stay tracked.
+/sessions/
+/recordings/
 
 .env
 .env.*

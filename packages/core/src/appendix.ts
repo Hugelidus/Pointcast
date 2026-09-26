@@ -56,7 +56,11 @@ export function renderAppendix(
     lines.push(`- url: ${codeSpan(first.url)}`);
     if (element.label) lines.push(`- label: «${inlineText(element.label)}»`);
     if (element.hint) lines.push(`- hint: «${inlineText(element.hint)}»`);
-    if (element.sensitive) lines.push("- sensitive: text and HTML redacted at capture");
+    // Third person, past tense, about pointcast's own capture behaviour (D8) — never phrased
+    // as an instruction, so a reader cannot mistake it for a request to mask this field.
+    if (element.sensitive) {
+      lines.push("- privacy: pointcast did not record this field's value or text");
+    }
     blocks.push(lines.join("\n"));
 
     if (element.html !== "") {

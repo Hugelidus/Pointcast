@@ -43,12 +43,15 @@ describe("runProcess against fixtures/sessions/e2e-es (no model loaded)", () => 
     // First "Esto" (word 0) carries e1 (the "Quantity" header selection).
     expect(result.markdown).toMatch(/Esto \*\[00:01 · th «Quantity» · e1\]\*/);
     // Second "esto" (word 10) carries the index.html burst that follows it (Export, Delete
-    // twice, Customers twice), led by Export (e2), the element the speaker means.
+    // twice, Customers twice), led by Export (e2), the element the speaker means. Delete and
+    // Customers were each pointed at twice, so they collapse to "e3 ×2" / "e5 ×2" instead of
+    // listing both ids; the burst spans e2 (~7.5 s) to e6 (~9 s, over 1 s later), so the clock
+    // is a range.
     const secondEstoMarker = result.markdown.match(/además esto \*(\[[^\n]*\])\*/);
     expect(secondEstoMarker).not.toBeNull();
     const marker = secondEstoMarker![1];
     expect(marker).toBe(
-      "[00:07 · button «Export» · Toolbar.tsx:8 · e2; button «Delete» · e3, e4; a «Customers» · e5, e6]",
+      "[00:07–00:09 · button «Export» · Toolbar.tsx:8 · e2; button «Delete» · e3 ×2; a «Customers» · e5 ×2]",
     );
   });
 

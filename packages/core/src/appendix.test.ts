@@ -136,7 +136,11 @@ describe("renderAppendix", () => {
       element: element({ text: "", html: "", sensitive: true }),
     });
     const blocks = renderAppendix([sensitive], [placement("e1")], [], OPTS);
-    expect(blocks.join("\n")).toContain("- sensitive: text and HTML redacted at capture");
+    const joined = blocks.join("\n");
+    expect(joined).toContain("- privacy: pointcast did not record this field's value or text");
+    // Must read as a statement about pointcast, never as an instruction to the reader.
+    expect(joined).not.toContain("mask");
+    expect(joined).not.toMatch(/- sensitive:/);
   });
 
   it("shows the anchoring reason from the placement, including an unplaced event", () => {

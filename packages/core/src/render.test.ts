@@ -98,7 +98,7 @@ describe("renderMarkdown", () => {
 
 2026-09-26 16:30 UTC · 00:14 · 3 events · transcript: test-engine (es)
 
-Pointing gestures appear inline as *[time · element · source · id]*; the Appendix details each element.
+Pointing gestures appear inline as *[time · element · source · id]*; the Appendix details each element. An id like "e2 ×5" means the same element was pointed at 5 times — the Appendix lists every one. The time becomes a range ("00:26–00:29") when a marker's events span more than 1 s.
 
 ## Transcript
 
@@ -154,9 +154,10 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
       click("e3", 2300, element("th", "Total", "#total")),
     ];
     const md = renderMarkdown(session(events, 3000), transcript(words));
+    // e1..e3 span 1100..2300 ms (1.2 s > 1 s), so the marker's clock becomes a range.
     expect(transcriptSection(md)).toBe(
       "— / —\n\n" +
-        "Ordena estas *[00:01 · th «Price» · e1; th «Quantity» · e2; th «Total» · e3]* tres columnas.",
+        "Ordena estas *[00:01–00:02 · th «Price» · e1; th «Quantity» · e2; th «Total» · e3]* tres columnas.",
     );
     expect(md).toContain("- e2: point at 00:01, burst with e1\n");
   });
@@ -288,7 +289,7 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
 
 2026-09-26 16:30 UTC · 00:00 · 0 events · transcript: test-engine
 
-Pointing gestures appear inline as *[time · element · source · id]*; the Appendix details each element.
+Pointing gestures appear inline as *[time · element · source · id]*; the Appendix details each element. An id like "e2 ×5" means the same element was pointed at 5 times — the Appendix lists every one. The time becomes a range ("00:26–00:29") when a marker's events span more than 1 s.
 
 ## Transcript
 

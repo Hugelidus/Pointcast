@@ -139,12 +139,30 @@ describe("renderMarker", () => {
     expect(renderMarker([withSource], 80)).toBe("*[00:04 · button «Export» · Toolbar.tsx:12 · e1]*");
   });
 
-  it("merges several elements into one bracket and repeated elements into one part", () => {
-    const e2 = event({ id: "e2", tStart: 5000, element: { ...event().element, text: "Price", selector: "#price" } });
-    const e3 = event({ id: "e3", tStart: 6000 });
+  it("merges several elements into one bracket and repeated elements into one part with a repeat count", () => {
+    const e2 = event({
+      id: "e2",
+      tStart: 5000,
+      tEnd: 5000,
+      element: { ...event().element, text: "Price", selector: "#price" },
+    });
+    const e3 = event({ id: "e3", tStart: 6000, tEnd: 6000 });
+    // e1 and e3 are the same element (default selector): shown once as "e1 ×2", not "e1, e3".
+    // Events span 4000..6000 ms (2 s > 1 s), so the clock becomes a range too.
     expect(renderMarker([event(), e2, e3], 80)).toBe(
-      "*[00:04 · th «Quantity» · e1, e3; th «Price» · e2]*",
+      "*[00:04–00:06 · th «Quantity» · e1 ×2; th «Price» · e2]*",
     );
+  });
+
+  it("keeps a single mm:ss clock when a merged marker's events span 1 s or less", () => {
+    const e2 = event({ id: "e2", tStart: 4500, element: { ...event().element, text: "Price", selector: "#price" } });
+    expect(renderMarker([event(), e2], 80)).toBe("*[00:04 · th «Quantity» · e1; th «Price» · e2]*");
+  });
+
+  it("shows a range from the earliest start to the latest end when events span more than 1 s", () => {
+    const e2 = event({ id: "e2", tStart: 5500, tEnd: 5500 });
+    // Same element as e1 (default selector), so this also covers the ×N + range combination.
+    expect(renderMarker([event(), e2], 80)).toBe("*[00:04–00:05 · th «Quantity» · e1 ×2]*");
   });
 
   it("trims the quoted text so a single marker stays within the budget", () => {

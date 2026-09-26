@@ -36,9 +36,11 @@ describe("renderTranscript", () => {
     expect(renderTranscript([], new Map(), [], OPTS)).toEqual(["_No speech was transcribed._"]);
   });
 
-  it("merges 5 events sharing one deictic anchor into a single bracket", () => {
+  it("merges 5 events sharing one deictic anchor into a single bracket with a repeat count", () => {
     const words = [w(" estos", 1000, 1300)];
-    // Same selector for all 5: one merged part with all 5 ids, "e1, e2, e3, e4, e5".
+    // Same selector for all 5: one merged part naming the first id plus a repeat count,
+    // "e1 ×5", not every id ("e1, e2, e3, e4, e5") — that forced cross-referencing and
+    // wasted tokens. The Appendix (renderAppendix) still lists every id for lookup.
     const same = (id: string, t: number) => ({ ...ev(id, t), element: { ...ev(id, t).element, selector: "#shared", text: "Shared" } });
     const events = [same("e1", 1100), same("e2", 1150), same("e3", 1200), same("e4", 1250), same("e5", 1290)];
     const placements: Placement[] = [
@@ -51,7 +53,8 @@ describe("renderTranscript", () => {
     const blocks = renderTranscript(words, byId(events), placements, OPTS);
     // A leading URL separator is always emitted before the first event (currentUrl starts
     // undefined), so the merged bracket is the second block.
-    expect(blocks).toEqual(["— / —", expect.stringContaining("e1, e2, e3, e4, e5")]);
+    expect(blocks).toEqual(["— / —", expect.stringContaining("e1 ×5")]);
+    expect(blocks.join("\n")).not.toContain("e1, e2, e3, e4, e5");
   });
 
   it("handles overlapping selections without crashing and keeps a deterministic slot order", () => {

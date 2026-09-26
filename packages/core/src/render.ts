@@ -73,7 +73,9 @@ function header(session: SessionFile, words: WordsFile): string[] {
       `${count} ${count === 1 ? "event" : "events"}`,
       `transcript: ${inlineText(words.engine)}${language}`,
     ].join(" · "),
-    "Pointing gestures appear inline as *[time · element · source · id]*; the Appendix details each element.",
+    "Pointing gestures appear inline as *[time · element · source · id]*; the Appendix details each element. " +
+      'An id like "e2 ×5" means the same element was pointed at 5 times — the Appendix lists every one. ' +
+      'The time becomes a range ("00:26–00:29") when a marker\'s events span more than 1 s.',
   ];
 }
 

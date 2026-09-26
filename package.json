@@ -1,0 +1,21 @@
+{
+  "name": "pointcast-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.14.4",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "test:watch": "vitest",
+    "typecheck": "pnpm -r run typecheck",
+    "playground": "http-server playground -p 5500 -c-1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "http-server": "^14.1.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.2"
+  }
+}

@@ -1,0 +1,167 @@
+# pointcast — design decisions
+
+Status: accepted for Phase 1 (2026-09-26).
+Each decision records what we chose, **why**, and what we rejected. To change a decision, edit it here and add a dated note.
+
+## Problem
+
+When you ask a coding agent for UI changes, it cannot resolve "this" or "here". A screen recording does not help much either: the agent needs to know *which DOM element* you mean and *which source file* renders it.
+
+pointcast records a narrated session in the browser — your voice plus the elements you click or select — and turns it into a compact Markdown spec where every pointing gesture appears inline, next to the words you were saying:
+
+> This *[00:04 · th «Quantity» · e1]* should be sortable, and this *[00:09 · button «Export» · Toolbar.tsx:12 · e2]* should only export the filtered rows.
+
+An appendix lists each element in detail (selector, readable path, trimmed HTML, URL, source location when known).
+
+## Positioning
+
+Existing tools either capture DOM elements one at a time without narration (MCP Pointer, react-grab) or capture narration over screen pixels (MarkuprPlus). pointcast combines **DOM-level precision + narration + many elements over time**.
+
+## Architecture
+
+```
+ ┌──────────────────────────────┐    event    ┌──────────────────────────────┐
+ │ content scripts              │ ──────────▶ │ offscreen document           │
+ │ click / selection → selector,│             │ MediaRecorder (microphone)   │
+ │ path, sanitize, trim         │             │ t0 + event buffer            │
+ └──────────────▲───────────────┘             └──────────────┬───────────────┘
+                │ recording?                                 │ on stop
+ ┌──────────────┴───────────────┐                            ▼
+ │ service worker + popup       │ ── owns offscreen ──▶  Downloads/pointcast/<session>/
+ │ state in storage.session     │                        audio.wav + session.json
+ └──────────────────────────────┘                                    │
+                                              cli (Node): transcribe → fuse → render
+                                                                     │
+                                                                     ▼
+                                                                 session.md
+```
+
+| Package | Responsibility | Depends on |
+|---|---|---|
+| `packages/core` | Session schema types, deictic lists, fusion, Markdown rendering. **Pure**: data in, data out, no I/O. | nothing |
+| `packages/extension` | Chrome MV3 extension (WXT). Captures audio and events faithfully; no interpretation. | core (types) |
+| `packages/cli` | Node CLI published as `pointcast`. Transcribes audio, runs core, writes the `.md`. | core |
+| `playground/` | Static pages imitating real-app patterns; the manual test bench. | nothing |
+
+## D1. Transcription — Whisper via transformers.js, locally
+
+**Choice.** Run Whisper with `@huggingface/transformers` (ONNX) in Node, requesting word-level timestamps. The model downloads automatically on first use. An alternative engine targets any **OpenAI-compatible transcription endpoint** (OpenAI `whisper-1`, Groq, or a local server) for users who prefer speed or quality over locality.
+
+**Why.**
+- Word-level timestamps are the core of the product: fusion needs to know *when* each word was said.
+- Local by default: voice recordings of someone's app never leave their machine; no API key, no cost.
+- No Python: the audience is frontend developers who live in npm. One `npx` beats "install Python, pip, a model".
+- The same library runs in the browser, so moving transcription into the extension later (Phase 3) reuses code instead of rewriting it.
+
+**Rejected.**
+- *Web Speech API*: no word timestamps, only works live from the microphone (cannot re-process a recording), and Chrome sends audio to Google by default.
+- *faster-whisper (Python)*: faster and more accurate on CPU, but forces a second runtime on every user.
+- *WhisperX*: better alignment, but pulls in PyTorch; ±2 s fusion windows do not need that precision.
+
+**Risk and validation.** transformers.js is slower than faster-whisper on CPU and its word timestamps are less proven. Phase 1 step 3 is a spike with explicit success criteria; if it fails we try a larger model, then make the API engine the default.
+
+**Defaults.** Force the language when known (auto-detection fails when a recording starts with silence). Pass the visible texts of the captured elements as the initial prompt so Whisper spells UI labels correctly.
+
+## D2. Processing in a separate CLI; logic in a pure core
+
+**Choice.** The extension only captures. A Node CLI does transcription, fusion and rendering. Fusion and rendering live in `core` as pure functions.
+
+**Why.**
+- Separating capture (dumb, faithful) from processing (smart, iterable) makes the session package a **stable contract**: when the algorithm improves, old recordings can be re-processed without re-recording.
+- Pure functions are tested with synthetic JSON fixtures, without audio or a browser.
+- `words.json` caches the slow step (transcription); fusion re-runs in milliseconds.
+
+## D3. Identifying elements: grep keys first, unique selector second
+
+The agent never runs `querySelector`; it greps the codebase. So each event carries two kinds of information:
+
+- **For the agent:** visible `text`, a `label` (aria-label, associated `<label>`, title, placeholder), a readable `path` of landmarks (`main › section#orders › table › thead › th[3]`) and `source` (`file:line`) when available.
+- **For machines:** a `selector` that is unique in the document, plus `selectorUnique: boolean`.
+
+**Selector algorithm.** Walk up from the element; at each level pick the most stable token, stop as soon as `querySelectorAll(selector)` matches exactly that one element:
+
+1. Test/source attributes: `data-testid`, `data-test`, `data-cy`, source attributes (D9).
+2. `id`, unless it looks generated.
+3. Semantic attributes: `name`, `aria-label`, `role`, `type` (inputs), `for`, relative `href`.
+4. Semantic classes; CSS-module classes by their stable prefix (`[class*="Toolbar_export__"]`).
+5. Fallback: `tag:nth-of-type(n)`.
+
+**Noise to ignore** (configurable heuristics): utility classes (Tailwind/UnoCSS: contain `:` `/` `[` or match utility prefixes), hashed classes (`css-1a2b3c`, `sc-…`, `svelte-…`), framework attributes (`data-v-…`, `_ngcontent-…`, `_nghost-…`), generated ids (`:r1:`, `radix-…`, `headlessui-…`, `mui-…`, long digit runs, UUIDs).
+
+**Why not a library** (`@medv/finder`): our priority rules (source attributes, framework noise) are specific, and ~100 lines of our own code are easy to test and explain.
+
+## D4. Fusion — monotonic alignment of events to deictic words
+
+1. **Normalize words**: lowercase, strip punctuation and accents (`"This,"` → `this`).
+2. **Deictics** (configurable): Spanish *esto, eso, este, esta, estos, estas, ese, esa, esos, esas, aquel…, aquí, ahí, allí, acá*; English *this, that, these, those, here, there*.
+3. **Events are intervals**: click = `[t, t]`, selection = `[mousedown, mouseup]`. Distance to a word = gap between intervals (0 if they overlap).
+4. **Dynamic programming**, assuming you point in the same order you speak (like `diff`). Costs:
+   - match event ↔ deictic = distance in seconds, only if ≤ `window`;
+   - event left unmatched = `costUnmatchedEvent` (higher than any valid match, so matching always wins when possible);
+   - deictic left unmatched = `costUnmatchedDeictic` (cheap: people say "this" without pointing).
+
+   Why not greedy nearest-neighbour: "this" at 1.0 s, "and this" at 2.1 s, clicks at 2.0 s and 2.6 s. Greedy gives the first click to the second "this" (0.1 s away) and the second click is left over or crosses. DP compares totals — 1.0 + 0.5 = 1.5 versus 0.1 + 2.5 + 0.3 = 2.9 — and picks the right pairing.
+5. **Unmatched events**:
+   - within `burstGap` of a matched event (chained) → same anchor ("these three columns" + 3 clicks → one marker, three elements);
+   - else → nearest pause (gap between words ≥ `pauseMinGap`) within `pauseRadius`, else after the nearest word;
+   - during a silence longer than `longSilence`, or outside speech → a line of its own.
+6. **Render**: markers on the same anchor merge into one bracket; a URL change between events emits a separator line.
+
+| Parameter | Default |
+|---|---|
+| `window` | 2.0 s |
+| `costUnmatchedEvent` | 2.5 |
+| `costUnmatchedDeictic` | 0.3 |
+| `burstGap` | 1.0 s |
+| `pauseMinGap` | 0.3 s |
+| `pauseRadius` | 1.0 s |
+| `longSilence` | 3.0 s |
+
+## D5. HTML — capture generously (already sanitized), render lean
+
+- The session stores sanitized HTML up to ~2000 chars per event; budgets apply at render time, so the `.md` can be regenerated with other budgets without re-recording. Sanitization happens **at capture**: sensitive data is never stored.
+- **Structural trimming**, never "first N characters" (which breaks tags and spends tokens on class soup):
+  - attributes from an **allowlist** only: `id`, `name`, `type`, `role`, `aria-*`, `data-testid`, source attributes, `href`, `placeholder`, `title`, `alt`; `class` dropped when it is all noise; `style`, event handlers and `value` always dropped;
+  - direct children only, at most 5 (`…(+12)`), texts ≤ 60 chars, `<svg>…</svg>` → `<svg/>`;
+  - context comes from the readable `path`, not from the parent's HTML; one extra hint where it pays off (column header for a table cell, label for an input).
+- Selections whose common container is huge (e.g. `main`) record start and end elements plus the text instead of the container.
+- Default render budgets: inline marker ≈ 80 chars; appendix HTML ≤ 300 chars; each element appears once in the appendix even if pointed at twice.
+- The CLI prints the output size (chars and estimated tokens) on every run.
+
+## D6. MV3 runtime layout
+
+- **Service worker holds no state in variables**: Chrome stops it after ~30 s idle. State lives in `chrome.storage.session`.
+- **Offscreen document** (`reason: USER_MEDIA`) owns the `MediaRecorder` and the event buffer: it is the only extension context that lives for the whole session and can use the microphone. Content scripts send events to it immediately, so nothing is lost when a page unloads.
+- **Microphone permission** cannot be prompted from an offscreen document, so a visible extension page requests it once; the grant then applies to the extension origin.
+- **One clock**: every context has its own `performance.now()` origin, so all timestamps use `Date.now()`. `t0` is taken from the recorder's `start` event, not the button press (100–300 ms apart).
+- **Audio export as 16 kHz mono WAV**, decoded and resampled in the browser (`AudioContext`/`OfflineAudioContext`). Whisper needs exactly that format, and it spares users from installing ffmpeg.
+- Output goes to `Downloads/pointcast/<session-id>/`: extensions can only write inside the downloads folder.
+
+## D7. Pointing gesture
+
+- **Alt+click points without executing**: the click is cancelled in the capture phase (`preventDefault` + `stopPropagation`), so pointing at "Delete" does not delete. Same convention as MCP Pointer. Must be verified to also cancel Chrome's Alt+click-to-download on links.
+- Plain clicks are recorded as `click` events (the app reacts normally); drag selections as `select` events. Phase 1 treats all three equally in fusion; revisit with real recordings.
+- Listeners are registered on `window` in the capture phase so the app cannot hide events with `stopPropagation`.
+
+## D8. Privacy
+
+- Runs only on local development hosts: `localhost`, `127.0.0.1`, `[::1]`, `*.localhost`, `*.test` (any port).
+- Form field values are never captured. Text inside sensitive elements is redacted. Sensitive = `type="password"`, `autocomplete` in `current-password | new-password | one-time-code | cc-*`, or a configurable marker attribute (default `data-sensitive`) on the element or any ancestor.
+- Attribute **allowlist**, not blocklist: anything unforeseen is excluded by default.
+- Audio never leaves the machine with the default engine.
+- Verified by the **canary test** (plan step 8).
+
+## D9. Source mapping
+
+- The extension reads a configurable list of attributes holding `file:line[:col]`, starting with `data-source`, from the element or its **nearest ancestor**, and records the distance (`Toolbar.tsx:12 (ancestor +2)`).
+- Phase 2 first adds support for attributes injected by existing dev plugins (after verifying their exact format), and only writes our own injectors where nothing exists (e.g. server-side templates without a bundler).
+
+## D10. Tooling and conventions
+
+- TypeScript everywhere; pnpm workspaces; WXT for the extension (manifest generation, auto-reload, store packaging); Vitest for tests.
+- Internal packages are consumed as TypeScript source (`exports` points to `src/index.ts`): no build step for `core` during development. The CLI is bundled before publishing to npm.
+- Repository language: English. License: MIT.
+
+## Out of scope for Phase 1
+
+iframes, shadow DOM and canvas content; a UI to configure hosts; transcription inside the extension; MCP server; Phase 2 source injectors; Firefox.

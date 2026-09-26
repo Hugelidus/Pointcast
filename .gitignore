@@ -1,0 +1,20 @@
+node_modules/
+dist/
+coverage/
+*.log
+
+# WXT build output and generated types
+.output/
+.wxt/
+
+# Local recording sessions (audio + events) — may contain your voice and app data
+sessions/
+recordings/
+
+.env
+.env.*
+
+# Local Claude Code session config
+.claude/
+.DS_Store
+Thumbs.db

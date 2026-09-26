@@ -1,0 +1,21 @@
+{
+  "name": "pointcast",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Turn a pointcast recording into a Markdown spec for coding agents.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.0",
+    "@pointcast/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

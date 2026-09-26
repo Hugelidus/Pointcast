@@ -13,8 +13,11 @@
     "playground": "http-server playground -p 5500 -c-1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^22",
     "http-server": "^14.1.1",
+    "jsdom": "^30.1.1",
     "typescript": "^7.0.2",
     "vitest": "^5.0.2"
   }

@@ -1,6 +1,7 @@
 import { elementText, fullSource } from "./describe";
 import { trimHtml } from "./html-trim";
 import { codeSpan, escapeMarkdown, oneLine } from "./markdown";
+import { projectRelativePath } from "./paths";
 import type { ElementInfo } from "./schema";
 
 /** Longest label worth quoting as a grep key; longer ones are prose, not identifiers. */
@@ -73,7 +74,9 @@ export function searchHints(element: ElementInfo): string[] {
   const component = element.component;
   if (component?.name) {
     const line = component.line === undefined ? "" : `:${component.line}`;
-    const where = component.file ? ` in ${codeSpan(`${component.file}${line}`)}` : "";
+    // Defense in depth (D8): normalizes to a project-relative path even for a session recorded
+    // before capture did it, since component.file is dev-build data the extension only reads.
+    const where = component.file ? ` in ${codeSpan(`${projectRelativePath(component.file)}${line}`)}` : "";
     hints.push(`component ${codeSpan(component.name)} (${escapeMarkdown(component.framework)})${where}`);
   }
   if (element.source) {

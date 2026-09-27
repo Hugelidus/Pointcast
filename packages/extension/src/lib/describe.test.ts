@@ -214,8 +214,19 @@ describe("source parsing", () => {
     expect(sourceOf("src/App.tsx:40:7")).toEqual({ file: "src/App.tsx", line: 40, column: 7, attribute: "data-source", distance: 1 });
   });
 
-  it("keeps Windows drive letters in the file", () => {
-    expect(sourceOf("C:/app/src/App.tsx:12")).toMatchObject({ file: "C:/app/src/App.tsx", line: 12 });
+  // PRIVACY (D8): a drive letter makes the value absolute and machine-specific (unlike a plain
+  // rooted path such as "/app/src/App.tsx"), so it is cut down to a project-relative path — the
+  // line/column parsing around the drive letter's own ":" still has to work correctly.
+  it("normalizes an absolute Windows path (drive letter) to a project-relative one", () => {
+    expect(sourceOf("C:/app/src/App.tsx:12")).toMatchObject({ file: "src/App.tsx", line: 12 });
+    expect(sourceOf("C:\\Users\\hugo\\project\\src\\components\\App.tsx:12")).toMatchObject({
+      file: "src/components/App.tsx",
+      line: 12,
+    });
+  });
+
+  it("leaves a plain rooted path (no drive letter, no home prefix) unchanged", () => {
+    expect(sourceOf("/app/dist/App.tsx:12")).toMatchObject({ file: "/app/dist/App.tsx", line: 12 });
   });
 
   it("keeps a bare file when there is no line", () => {

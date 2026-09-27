@@ -1,4 +1,4 @@
-import type { ElementInfo, SourceRef } from "@pointcast/core";
+import { projectRelativePath, type ElementInfo, type SourceRef } from "@pointcast/core";
 import { requestComponent } from "./component-bridge";
 import { composedParent, isShadowRoot } from "./dom";
 import { isGeneratedId } from "./noise";
@@ -266,13 +266,17 @@ export function readablePath(el: Element, options: DescribeOptions = DEFAULT_DES
 /**
  * Parses "file:line[:col]"; a value without a trailing line number is kept as a file only.
  * A trailing ":tag" is ignored: code-inspector-plugin writes "src/App.vue:12:5:div".
+ *
+ * `value` is page-controlled input (a `data-source`-style attribute), so the file it names goes
+ * through `projectRelativePath` (D8, PRIVACY): a dev-server or build plugin could report an
+ * absolute path here just as a framework's own dev data can (framework-main.ts).
  */
 function parseSource(value: string, attribute: string, distance: number): SourceRef {
   const match = /^(.+?):(\d+)(?::(\d+))?(?::[A-Za-z][\w.-]*)?$/.exec(value.trim());
-  if (match === null) return { file: value.trim(), attribute, distance };
+  if (match === null) return { file: projectRelativePath(value.trim()), attribute, distance };
   const [, file = "", line, column] = match;
   return {
-    file,
+    file: projectRelativePath(file),
     line: Number(line),
     ...(column === undefined ? {} : { column: Number(column) }),
     attribute,

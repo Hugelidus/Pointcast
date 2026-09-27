@@ -59,6 +59,25 @@ describe("searchHints", () => {
     expect(searchHints(el({ label: "Export" }))).toEqual([]);
     expect(searchHints(el({ text: "", label: "Close" }))).toEqual([]);
   });
+
+  // PRIVACY (D8): defense in depth for a session recorded before capture normalized file paths
+  // (or edited by hand) — component.file must never render as an absolute, machine-specific path.
+  it("never prints a home directory or username from an old session's absolute component file", () => {
+    const hints = searchHints(
+      el({
+        component: {
+          framework: "vue",
+          name: "Toolbar",
+          file: "C:/Users/hugob/Desktop/my-app/src/components/Toolbar.vue",
+          line: 8,
+        },
+      }),
+    );
+    const joined = hints.join(" ");
+    expect(joined).not.toContain("Users/hugob");
+    expect(joined).not.toContain("hugob");
+    expect(joined).toContain("component `Toolbar` (vue) in `src/components/Toolbar.vue:8`");
+  });
 });
 
 describe("stylesLine", () => {

@@ -1,5 +1,6 @@
 export * from "./schema";
 export * from "./constants";
+export { projectRelativePath } from "./paths";
 export {
   DEFAULT_DEICTICS,
   DEICTICS_DE,

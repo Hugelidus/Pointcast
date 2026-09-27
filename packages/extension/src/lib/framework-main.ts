@@ -1,4 +1,4 @@
-import type { ComponentInfo } from "@pointcast/core";
+import { projectRelativePath, type ComponentInfo } from "@pointcast/core";
 import { COMPONENT_ATTRIBUTE, COMPONENT_REQUEST_EVENT } from "./component-bridge";
 import { composedParent } from "./dom";
 
@@ -29,6 +29,16 @@ function baseName(file: string): string | undefined {
   return str(file.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, ""));
 }
 
+/**
+ * Dev builds sometimes report a component's file as an absolute path on this machine (Vue's
+ * `__file`, a Svelte source map, React's `_debugSource`), which would leak the user's home
+ * directory and username into session.json and the rendered spec (D8, PRIVACY). Every file that
+ * leaves this module goes through this first.
+ */
+function normalizeFile(file: string | undefined): string | undefined {
+  return file === undefined ? undefined : projectRelativePath(file);
+}
+
 function withoutUndefined(info: ComponentInfo): ComponentInfo {
   return Object.fromEntries(Object.entries(info).filter(([, v]) => v !== undefined)) as unknown as ComponentInfo;
 }
@@ -43,7 +53,7 @@ function readVue(el: Element): ComponentInfo | undefined {
   let instance = asObject((el as unknown as Record<string, unknown>).__vueParentComponent);
   for (let depth = 0; instance !== undefined && depth < 20; depth++) {
     const type = asObject(instance.type);
-    const file = str(type?.__file);
+    const file = normalizeFile(str(type?.__file));
     const name = str(type?.name) ?? str(type?.__name) ?? (file ? baseName(file) : undefined);
     if (name !== undefined || file !== undefined) return withoutUndefined({ framework: "vue", name, file });
     instance = asObject(instance.parent);
@@ -60,7 +70,7 @@ function readVue(el: Element): ComponentInfo | undefined {
  */
 function readSvelte(el: Element): ComponentInfo | undefined {
   const loc = asObject(asObject((el as unknown as Record<string, unknown>).__svelte_meta)?.loc);
-  const file = str(loc?.file);
+  const file = normalizeFile(str(loc?.file));
   if (loc === undefined || file === undefined) return undefined;
   const zeroBased = "char" in loc;
   const line = num(loc.line);
@@ -110,7 +120,7 @@ function readReact(el: Element): ComponentInfo | undefined {
         framework: "react",
         name,
         // Where this element's JSX is written: inside the component named above.
-        file: str(source?.fileName),
+        file: normalizeFile(str(source?.fileName)),
         line: num(source?.lineNumber),
         column: num(source?.columnNumber),
       });

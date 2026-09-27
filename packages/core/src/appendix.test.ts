@@ -165,4 +165,24 @@ describe("renderAppendix", () => {
     const blocks = renderAppendix([noHtml], [placement("e1")], [], OPTS);
     expect(blocks.some((b) => b.includes("```"))).toBe(false);
   });
+
+  // PRIVACY (D8): defense in depth for a session recorded before capture normalized file paths
+  // (or edited by hand) — the renderer must not print the machine's home directory or username
+  // even when session.json itself still has the absolute path.
+  it("never prints a home directory or username from an old session's absolute source path", () => {
+    const leaky = ev("e1", {
+      element: element({
+        source: {
+          file: "C:/Users/hugob/Desktop/my-app/src/components/Toolbar.tsx",
+          line: 12,
+          attribute: "data-source",
+          distance: 0,
+        },
+      }),
+    });
+    const joined = renderAppendix([leaky], [placement("e1")], [], OPTS).join("\n");
+    expect(joined).not.toContain("Users/hugob");
+    expect(joined).not.toContain("hugob");
+    expect(joined).toContain("- source: `src/components/Toolbar.tsx:12`");
+  });
 });

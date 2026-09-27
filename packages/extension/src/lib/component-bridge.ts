@@ -1,4 +1,4 @@
-import type { ComponentInfo } from "@pointcast/core";
+import { projectRelativePath, type ComponentInfo } from "@pointcast/core";
 
 /**
  * Isolated-world half of the component bridge.
@@ -50,7 +50,11 @@ export function parseComponentInfo(json: string): ComponentInfo | undefined {
   if (framework === undefined) return undefined;
   const info: ComponentInfo = { framework: framework.toLowerCase() };
   const name = shortString(data.name, MAX_NAME);
-  const file = shortString(data.file, MAX_FILE);
+  // Normalized again here (framework-main.ts already does it): the attribute is untrusted page
+  // input, so a page that bypasses the MAIN-world script and writes it directly must not be able
+  // to smuggle an absolute path (D8, PRIVACY) past this parser.
+  const rawFile = shortString(data.file, MAX_FILE);
+  const file = rawFile === undefined ? undefined : projectRelativePath(rawFile);
   const line = positiveInteger(data.line);
   const column = positiveInteger(data.column);
   if (name !== undefined) info.name = name;

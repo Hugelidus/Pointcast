@@ -45,6 +45,22 @@ describe("Vue 3", () => {
     setProp(el(doc, "span"), "__vueParentComponent", { type: {}, parent: named });
     expect(readComponent(el(doc, "span"))).toEqual({ framework: "vue", name: "Toolbar", file: "/app/src/Toolbar.vue" });
   });
+
+  // PRIVACY (D8): Vue dev builds report __file as an absolute path on this machine, which used
+  // to reach session.json and the rendered spec verbatim (the leak this test guards against).
+  it("normalizes an absolute __file to a project-relative path", () => {
+    const doc = page('<div id="row"><button>Delete</button></div>');
+    const instance = {
+      type: { __name: "LineChart", __file: "C:/Users/hugob/Desktop/my-app/src/components/va-charts/chart-types/LineChart.vue" },
+      parent: null,
+    };
+    setProp(el(doc, "button"), "__vueParentComponent", instance);
+    expect(requestComponent(el(doc, "button"))).toEqual({
+      framework: "vue",
+      name: "LineChart",
+      file: "src/components/va-charts/chart-types/LineChart.vue",
+    });
+  });
 });
 
 describe("Svelte", () => {
@@ -64,6 +80,13 @@ describe("Svelte", () => {
     const doc = page("<p>hi</p>");
     setProp(el(doc, "p"), "__svelte_meta", { loc: { file: "src/routes/+page.svelte", line: 3, column: 0 } });
     expect(readComponent(el(doc, "p"))).toMatchObject({ framework: "svelte", name: "+page", line: 3 });
+  });
+
+  // PRIVACY (D8): same leak as Vue's __file, via Svelte's own source map location.
+  it("normalizes an absolute POSIX home path to a project-relative path", () => {
+    const doc = page("<p>hi</p>");
+    setProp(el(doc, "p"), "__svelte_meta", { loc: { file: "/home/hugo/project/src/lib/Card.svelte", line: 11, column: 4, char: 200 } });
+    expect(requestComponent(el(doc, "p"))).toMatchObject({ file: "src/lib/Card.svelte" });
   });
 });
 
@@ -102,6 +125,26 @@ describe("React", () => {
     const doc = page("<button>Save</button>");
     setProp(el(doc, "button"), "__reactFiber$x", { type: "button", return: { type: function t() {}, return: null } });
     expect(readComponent(el(doc, "button"))).toBeUndefined();
+  });
+
+  // PRIVACY (D8): same leak as Vue's __file, via React's _debugSource.fileName.
+  it("normalizes an absolute _debugSource.fileName to a project-relative path", () => {
+    const doc = page("<table><tr><td>3</td></tr></table>");
+    const component = { type: OrdersTable, return: null };
+    const host = {
+      type: "td",
+      _debugOwner: component,
+      _debugSource: { fileName: "C:\\Users\\hugob\\project\\src\\OrdersTable.tsx", lineNumber: 42, columnNumber: 9 },
+      return: { type: "tr", return: component },
+    };
+    setProp(el(doc, "td"), "__reactFiber$abc123", host);
+    expect(requestComponent(el(doc, "td"))).toEqual({
+      framework: "react",
+      name: "OrdersTable",
+      file: "src/OrdersTable.tsx",
+      line: 42,
+      column: 9,
+    });
   });
 });
 
@@ -175,5 +218,21 @@ describe("parseComponentInfo (the attribute is untrusted page input)", () => {
     expect(parseComponentInfo("[1,2]")).toBeUndefined();
     expect(parseComponentInfo('{"framework":"react"}')).toBeUndefined();
     expect(parseComponentInfo('{"name":"X"}')).toBeUndefined();
+  });
+
+  // PRIVACY (D8): the attribute is untrusted page input, written either by our own MAIN-world
+  // script (which already normalizes) or, in principle, by a malicious page bypassing it — this
+  // parser must not let an absolute path through either way.
+  it("normalizes an absolute file path even when it did not go through framework-main.ts", () => {
+    const json = JSON.stringify({
+      framework: "vue",
+      name: "Evil",
+      file: "C:/Users/hugob/Desktop/my-app/src/components/Evil.vue",
+    });
+    expect(parseComponentInfo(json)).toEqual({
+      framework: "vue",
+      name: "Evil",
+      file: "src/components/Evil.vue",
+    });
   });
 });

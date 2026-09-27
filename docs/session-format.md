@@ -58,6 +58,8 @@ Optional fields that later versions of the extension fill (absent in older sessi
 | `context` | Since 2026-09-27. Title of the card or section around the element, at most 60 characters: the `aria-label`/`aria-labelledby` of the nearest named container, or the heading (`h1`–`h6`, `role=heading`) that titles the nearest container with one, plus the short line right after it, e.g. `"$45,385 · Sales this week"`. It tells apart two instances of a shared component (two «Sales Report» links in two cards). Only a heading before the element counts, never one in another item of the same list or grid or in a sibling card, and the search stops at `<main>`. Redacted like the other text on enabled sites. The `requests` format shows it next to the element (`a «Sales Report» in «$45,385 · Sales this week»`). |
 | `component` | Dev-mode framework information: `{ framework, name?, file?, line?, column? }`, e.g. `{ "framework": "react", "name": "OrdersTable", "file": "src/OrdersTable.tsx", "line": 12 }`. Only when the page runs a development build that exposes it. |
 
+`component.file` and `source.file` (the `SourceRef` under `element.source`) are always project-relative, e.g. `src/OrdersTable.tsx`, never the machine's absolute path — even though Vue, Svelte and React dev builds (and a page's own source attribute) can report an absolute one. Both are normalized at capture time and again when rendered, so a session recorded before this normalization existed still renders safely (D8).
+
 **Privacy invariant:** nothing in a session may contain a form field value or the text of a sensitive element (D8). Sensitive elements keep `tag`, `selector`, `path` and `label`, with `text: ""`, redacted `html` and `sensitive: true`.
 
 ## Example

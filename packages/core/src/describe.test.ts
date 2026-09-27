@@ -97,6 +97,14 @@ describe("source formatting", () => {
     expect(fullSource(source)).toBe("src/components/Toolbar.tsx:12:5");
     expect(fullSource({ ...source, column: undefined })).toBe("src/components/Toolbar.tsx:12");
   });
+
+  // PRIVACY (D8): defense in depth — fullSource normalizes even a file that was never
+  // normalized at capture (an older session, or one edited by hand).
+  it("full form normalizes an absolute file to a project-relative path", () => {
+    expect(fullSource({ ...source, file: "C:/Users/hugob/project/src/components/Toolbar.tsx" })).toBe(
+      "src/components/Toolbar.tsx:12:5",
+    );
+  });
 });
 
 describe("word tokens", () => {

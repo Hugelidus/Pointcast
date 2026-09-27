@@ -1,3 +1,4 @@
+import { projectRelativePath } from "./paths";
 import type { CapturedEvent, ElementInfo, SourceRef } from "./schema";
 
 /** mm:ss from ms relative to t0. Minutes keep growing past 59 (a 61-minute session is 61:05). */
@@ -56,9 +57,12 @@ export function shortSource(source: SourceRef): string {
   return source.line === undefined ? base : `${base}:${source.line}`;
 }
 
-/** "src/components/Toolbar.tsx:12:5" */
+/**
+ * "src/components/Toolbar.tsx:12:5". Normalizes the file to a project-relative path (D8):
+ * defense in depth for a session recorded before capture normalized it, or one edited by hand.
+ */
 export function fullSource(source: SourceRef): string {
-  let out = source.file;
+  let out = projectRelativePath(source.file);
   if (source.line !== undefined) out += `:${source.line}`;
   if (source.line !== undefined && source.column !== undefined) out += `:${source.column}`;
   return out;

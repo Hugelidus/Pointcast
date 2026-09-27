@@ -136,7 +136,10 @@ describe("code pointer rendering", () => {
     );
   });
 
-  it("marks the shared badge.tsx as inside and points at the sidebar data", async () => {
+  it("renders a nameless first frame as an unnamed component, not the shared host tag, and points at the sidebar data", async () => {
+    // The extension never puts the element's own tag into renderedBy (framework-main.ts): a
+    // nameless frame here is an anonymous instance in badge.tsx (e.g. Radix's Slot/`Comp`), not
+    // the `<span>` itself.
     const badge = el("span", "3", {
       selector: 'a[href="/chats"] > span:nth-of-type(2)',
       renderedBy: [
@@ -148,13 +151,14 @@ describe("code pointer rendering", () => {
     });
     const resolved = await resolveElement(badge, memoryReader(SHADCN), "repo");
     expect(codePointerLines({ ...badge, resolved })).toEqual([
-      "code: `<span>` inside `src/components/ui/badge.tsx:37` ← `<Badge>` at `src/components/layout/nav-group.tsx:62` ← `<NavGroup>` at `src/components/layout/app-sidebar.tsx:28`",
+      "code: component at `src/components/ui/badge.tsx:37` ← `<Badge>` at `src/components/layout/nav-group.tsx:62` ← `<NavGroup>` at `src/components/layout/app-sidebar.tsx:28`",
       "data at: `src/components/layout/data/sidebar-data.ts:73`",
     ]);
   });
 
   it("keeps at/in when the text is in the innermost file, and without anything resolved", () => {
-    // vuestic-admin's «Total earnings»: Vue gives files only.
+    // vuestic-admin's «Total earnings»: Vue gives files only, and the first frame is nameless
+    // (an unnamed component instance, not the `<p>` tag itself).
     const total = el("p", "Total earnings", {
       renderedBy: [
         { file: "src/pages/admin/dashboard/cards/RevenueReport.vue" },
@@ -164,11 +168,42 @@ describe("code pointer rendering", () => {
       resolved: [{ kind: "text", file: "src/pages/admin/dashboard/cards/RevenueReport.vue", line: 14, via: "repo" }],
     });
     expect(codePointerLines(total)).toEqual([
-      "code: `<p>` in `src/pages/admin/dashboard/cards/RevenueReport.vue` ← `<RevenueReport>` in `src/pages/admin/dashboard/Dashboard.vue` ← `<Dashboard>` in `src/layouts/AppLayout.vue`",
+      "code: component in `src/pages/admin/dashboard/cards/RevenueReport.vue` ← `<RevenueReport>` in `src/pages/admin/dashboard/Dashboard.vue` ← `<Dashboard>` in `src/layouts/AppLayout.vue`",
       "text at: `src/pages/admin/dashboard/cards/RevenueReport.vue:14`",
     ]);
     const { resolved: _, ...unresolved } = total;
-    expect(codePointerLines(unresolved)[0]).toMatch(/^code: `<p>` in /);
+    expect(codePointerLines(unresolved)[0]).toMatch(/^code: component in /);
+  });
+
+  it("renders a nameless first frame as an unnamed component (React 19, no leading library frame)", () => {
+    // shadcn-admin's chart, as framework-main.ts actually captures it: recharts' own node_modules
+    // frame is filtered out at capture time (never reaches renderedBy), so there is no droppedPackage
+    // to name the chart's package, unlike the "drops library and generated frames" fixture above.
+    const chart = el("div", "", {
+      renderedBy: [
+        { file: "src/features/dashboard/components/overview.tsx", line: 57 },
+        { component: "Overview", file: "src/features/dashboard/index.tsx", line: 168 },
+        { component: "OutletImpl", file: "src/components/layout/authenticated-layout.tsx", line: 36 },
+      ],
+    });
+    expect(codePointerLines(chart)).toEqual([
+      "code: component at `src/features/dashboard/components/overview.tsx:57` ← `<Overview>` at `src/features/dashboard/index.tsx:168` ← `<OutletImpl>` at `src/components/layout/authenticated-layout.tsx:36`",
+    ]);
+  });
+
+  it("renders a nameless first frame as an unnamed component (Vue, files only)", () => {
+    // vuestic-admin's Monthly Earnings chart: the canvas that LineChart.vue hands to Chart.js.
+    const canvas = el("canvas", "", {
+      component: { framework: "vue", name: "LineChart", file: "src/components/va-charts/chart-types/LineChart.vue" },
+      renderedBy: [
+        { file: "src/components/va-charts/chart-types/LineChart.vue" },
+        { component: "LineChart", file: "src/components/va-charts/VaChart.vue" },
+        { component: "VaChart", file: "src/pages/admin/dashboard/cards/MonthlyEarnings.vue" },
+      ],
+    });
+    expect(codePointerLines(canvas)).toEqual([
+      "code: component in `src/components/va-charts/chart-types/LineChart.vue` ← `<LineChart>` in `src/components/va-charts/VaChart.vue` ← `<VaChart>` in `src/pages/admin/dashboard/cards/MonthlyEarnings.vue`",
+    ]);
   });
 
   it("drops library and generated frames, names them by package, keeps 3 project-relative frames", () => {

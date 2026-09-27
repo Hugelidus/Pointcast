@@ -13,6 +13,10 @@ Ideas worth exploring after Phase 1. Not commitments: each needs a decision entr
 - Trivial search hints such as `href #top` should be filtered out.
 - Div-based card titles (shadcn, MUI, Ant) are not read as card context yet.
 
+## GitHub issues from a recording (parked 2026-09-27)
+
+`pointcast issue` (CLI) can already file the spec as an issue with permalinks to the resolved lines, but a raw spec is not a good issue for a human reader. Before promoting it, pass the spec through an LLM that writes a proper issue (title, short summary, one checklist item per request with its code links, acceptance criteria), keeping the code pointers intact. Parked because v1's goal is narrower: save the user's time and the agent's tokens by turning speech into a spec that points at the right code.
+
 ## Element screenshots (deferred)
 
 *Discussed 2026-09-27.* Automatic cropped screenshots per pointed element were considered and deferred. The pilot evaluation (docs/eval/pilot-2026-09-27.md) shows the agent already identifies every element from the text spec, so screenshots would not help identification. They would only help visual requests ("misaligned", "this icon is unclear"), at the cost of latency (Chrome allows 2 captures per second), tokens and privacy (they capture whatever is on screen). Key computed styles in text cover most visual requests first. Revisit as an opt-in "visual feedback" mode if the full evaluation shows it improves results for layout-type requests.

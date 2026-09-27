@@ -31,7 +31,11 @@ const NOT_APP_CODE = /(^|\/)(node_modules|\.vite|\.svelte-kit)\//;
  * - frames in node_modules, .vite or .svelte-kit are dropped; their package names the next frame
  *   ("flowbite-svelte `<TabItem>`"), as does a library `element.component`;
  * - when renderedBy starts at a component instance and app-owned dev data gives the element's own
- *   `file:line` (`element.component`, e.g. Svelte's loc), that location goes first, as in Stage 0;
+ *   `file:line` (`element.component`, e.g. Svelte's loc), that location goes first, as in Stage 0.
+ *   This is the only source of a `host` frame: the extension (framework-main.ts) never puts the
+ *   element's own tag into renderedBy itself, so a given frame without a component name is an
+ *   unnamed component instance (an anonymous library component, e.g. recharts' chart, or Vue's
+ *   chart wrapper), never the host tag;
  * - consecutive frames in the same file collapse to the innermost one. Stage 0 showed this
  *   decides where the chain ends: uncollapsed, the Chats badge chain never leaves the shared
  *   nav-group.tsx and never reaches the file that imports the sidebar data;
@@ -71,10 +75,9 @@ export function codeChain(element: ElementInfo): ChainFrame[] {
       continue;
     }
     const first = chain.length === 0;
-    // The element's own tag: no component name (or the tag itself), and not a library's instance.
-    const host =
-      frame.host ??
-      (first && droppedPackage === undefined && (frame.component === undefined || frame.component === element.tag));
+    // host is set only by the unshift above (the element's own tag, from `own`); a nameless given
+    // frame is an unnamed component instance, rendered as "component", never as `<tag>`.
+    const host = frame.host ?? false;
     const pkg =
       droppedPackage ?? (first && !host && frame.component !== undefined && frame.component === own?.name ? ownPackage : undefined);
     chain.push({

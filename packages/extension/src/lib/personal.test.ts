@@ -13,7 +13,7 @@ describe("redactPersonalText", () => {
     ["Card 4111-1111-1111-1111", "Card [redacted]"],
     ["IBAN ES91 2100 0418 4502 0005 1332", "IBAN [redacted]"],
     ["IBAN DE89370400440532013000.", "IBAN [redacted]."],
-    ["key sk_live_EJEMPLO here", "key [redacted] here"],
+    ["key example_api_key_0123456789abcdef here", "key [redacted] here"],
     ["jwt eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc", "jwt [redacted].[redacted].abc"],
   ])("redacts %j", (input, expected) => {
     expect(redactPersonalText(input)).toBe(expected);

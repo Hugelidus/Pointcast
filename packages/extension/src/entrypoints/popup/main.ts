@@ -1,10 +1,29 @@
 import { browser } from "wxt/browser";
+import { IS_E2E } from "../../build-env";
+import { copyFromPopup } from "../../clipboard";
 import { isLocalDevUrl } from "../../hosts";
 import { sendMessage, type TabCapture } from "../../messages";
-import { formatElapsed, lastEventText, popupView, shortcutHint, tabCaptureView } from "../../popup/view";
+import {
+  formatElapsed,
+  lastEventText,
+  popupView,
+  processingPanel,
+  resultView,
+  shortcutHint,
+  tabCaptureView,
+} from "../../popup/view";
+import { languageName, WHISPER_LANGUAGES, type Settings } from "../../processing/settings";
 import { IDLE_STATE, toggleCommand, type RecorderState } from "../../recorder-state";
 import { TOGGLE_RECORDING_COMMAND } from "../../shortcut";
-import { readEventCount, readLastEvent, readState, watchStore } from "../../state-store";
+import {
+  readEventCount,
+  readLastEvent,
+  readLastMarkdown,
+  readSettings,
+  readState,
+  watchStore,
+  writeSettings,
+} from "../../state-store";
 
 function byId<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -20,6 +39,17 @@ const messageEl = byId("message");
 const tabStatusEl = byId("tab-status");
 const lastEventEl = byId("last-event");
 const shortcutEl = byId("shortcut");
+const progressEl = byId("progress");
+const progressTextEl = byId("progress-text");
+const progressFillEl = byId("progress-fill");
+const progressDetailEl = byId("progress-detail");
+const resultEl = byId("result");
+const resultTimingEl = byId("result-timing");
+const copyAgainEl = byId<HTMLButtonElement>("copy-again");
+const showFolderEl = byId<HTMLButtonElement>("show-folder");
+const languageEl = byId<HTMLSelectElement>("language");
+const keepAudioEl = byId<HTMLInputElement>("keep-audio");
+const notifyEl = byId<HTMLInputElement>("notify");
 
 // The popup only mirrors storage; the service worker owns every transition. These copies
 // are fine here: the popup is rebuilt from storage each time it opens.
@@ -31,6 +61,8 @@ let commandPending = false;
 let tabCapture: TabCapture | undefined;
 /** Numbers the tab checks, so an older answer arriving late cannot replace a newer one. */
 let lastCheck = 0;
+/** The last session's Markdown, for "Copy again"; read again whenever the status changes. */
+let lastMarkdown: string | undefined;
 
 function showMessage(text: string | null, isError = false): void {
   messageEl.hidden = text === null;
@@ -38,10 +70,31 @@ function showMessage(text: string | null, isError = false): void {
   messageEl.classList.toggle("error", isError);
 }
 
-function renderElapsed(): void {
-  const running = state.t0 !== undefined && (state.status === "recording" || state.status === "stopping");
+/** The parts that follow the clock: the recording time and the processing estimate. */
+function renderClock(): void {
+  const now = Date.now();
   // Elapsed time counts from t0 (recorder start), the same origin as the audio and events.
-  elapsedEl.textContent = formatElapsed(running && state.t0 !== undefined ? Date.now() - state.t0 : 0);
+  // After Stop it shows the length of the recording until the next one starts.
+  const recordingEnd = state.status === "recording" ? now : state.processing?.startedAt;
+  elapsedEl.textContent = formatElapsed(state.t0 !== undefined && recordingEnd !== undefined ? recordingEnd - state.t0 : 0);
+
+  const panel = processingPanel(state, now);
+  progressEl.hidden = panel === null;
+  if (panel) {
+    progressTextEl.textContent = panel.text;
+    progressFillEl.style.width = `${Math.round(panel.fraction * 100)}%`;
+    progressDetailEl.textContent = panel.detail;
+  }
+}
+
+function renderResult(): void {
+  const view = resultView(state, lastMarkdown !== undefined);
+  resultEl.hidden = view === null || (!view.copyAgain && view.showInFolder === undefined && view.timing === null);
+  if (!view) return;
+  copyAgainEl.hidden = !view.copyAgain;
+  showFolderEl.hidden = view.showInFolder === undefined;
+  resultTimingEl.hidden = view.timing === null;
+  resultTimingEl.textContent = view.timing ?? "";
 }
 
 function render(): void {
@@ -58,7 +111,8 @@ function render(): void {
   const last = lastEventText(state, lastEvent);
   lastEventEl.hidden = last === null;
   lastEventEl.textContent = last ?? "";
-  renderElapsed();
+  renderClock();
+  renderResult();
 }
 
 /**
@@ -134,22 +188,72 @@ toggleEl.addEventListener("click", async () => {
   }
 });
 
+copyAgainEl.addEventListener("click", async () => {
+  if (lastMarkdown === undefined) return;
+  try {
+    await copyFromPopup(lastMarkdown);
+    copyAgainEl.textContent = "Copied ✓";
+    setTimeout(() => (copyAgainEl.textContent = "Copy again"), 2000);
+  } catch (error) {
+    showMessage(`Could not copy: ${error instanceof Error ? error.message : String(error)}`, true);
+  }
+});
+
+showFolderEl.addEventListener("click", async () => {
+  const id = state.lastResult?.downloadId;
+  if (id === undefined) return;
+  // The e2e build must not open a file manager window on the machine running the tests.
+  if (IS_E2E) await sendMessage({ to: "background", type: "e2e-record", record: { kind: "show-in-folder", downloadId: id } });
+  else browser.downloads.show(id);
+});
+
+/** Settings are saved as soon as they change; the service worker reads them at the next Stop. */
+function renderSettings(settings: Settings): void {
+  const auto = new Option("Auto-detect", "auto");
+  const languages = [...WHISPER_LANGUAGES]
+    .map((code) => ({ code, name: languageName(code) }))
+    .sort((a, b) => a.name.localeCompare(b.name, "en"));
+  languageEl.replaceChildren(auto, ...languages.map(({ code, name }) => new Option(name, code)));
+  languageEl.value = settings.language;
+  keepAudioEl.checked = settings.keepAudio;
+  notifyEl.checked = settings.notify;
+}
+
+function saveSettings(): void {
+  void writeSettings({ language: languageEl.value, keepAudio: keepAudioEl.checked, notify: notifyEl.checked });
+}
+for (const element of [languageEl, keepAudioEl, notifyEl]) element.addEventListener("change", saveSettings);
+
 watchStore((changes) => {
   if (changes.state) {
     const statusChanged = changes.state.status !== state.status;
     state = changes.state;
-    if (statusChanged) void checkTab();
+    if (statusChanged) {
+      void checkTab();
+      void readLastMarkdown().then((markdown) => {
+        lastMarkdown = markdown;
+        render();
+      });
+    }
   }
   if (changes.eventCount !== undefined) eventsEl.textContent = String(changes.eventCount);
   if (changes.lastEvent !== undefined) lastEvent = changes.lastEvent ?? undefined;
   render();
 });
 
-const [initialState, initialCount, initialLastEvent] = await Promise.all([readState(), readEventCount(), readLastEvent()]);
+const [initialState, initialCount, initialLastEvent, initialMarkdown, settings] = await Promise.all([
+  readState(),
+  readEventCount(),
+  readLastEvent(),
+  readLastMarkdown(),
+  readSettings(),
+]);
 state = initialState;
 lastEvent = initialLastEvent;
+lastMarkdown = initialMarkdown;
 eventsEl.textContent = String(initialCount);
+renderSettings(settings);
 render();
 void checkTab();
 void renderShortcut();
-setInterval(renderElapsed, 250);
+setInterval(renderClock, 250);

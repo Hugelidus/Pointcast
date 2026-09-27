@@ -2,7 +2,9 @@ import { expect, test } from "./support/fixtures";
 import { PORT_A } from "./support/paths";
 import {
   readSavedSession,
+  savedWav,
   sendDraftFromContentScript,
+  setSettings,
   startFromPopup,
   stopFromPopup,
   SYNTHETIC_ELEMENT,
@@ -16,6 +18,8 @@ test("recording survives a full page navigation (index.html -> other.html)", asy
 }) => {
   const app = await context.newPage();
   await app.goto(`http://127.0.0.1:${PORT_A}/index.html`);
+  // The audio is checked below, so keep it (it is not saved by default).
+  await setSettings(popup, { keepAudio: true });
   const t0 = await startFromPopup(popup);
 
   await app.waitForTimeout(800);
@@ -35,7 +39,9 @@ test("recording survives a full page navigation (index.html -> other.html)", asy
 
   await app.waitForTimeout(500);
   const { stoppedAt, sessionId } = await stopFromPopup(popup);
-  const { session, wav } = await readSavedSession(popup, downloadsDir, sessionId);
+  const saved = await readSavedSession(popup, downloadsDir, sessionId);
+  const { session } = saved;
+  const wav = savedWav(saved);
 
   expect(session.events.map((e) => [e.id, e.gesture, e.url, e.element.text])).toEqual([
     ["e1", "click", `http://127.0.0.1:${PORT_A}/index.html`, SYNTHETIC_ELEMENT.text],

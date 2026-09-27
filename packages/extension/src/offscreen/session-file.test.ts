@@ -20,6 +20,7 @@ describe("buildSessionFile", () => {
     events: [event],
     extensionVersion: "0.1.0",
     userAgent: "UA",
+    withAudio: true,
   });
 
   it("fills every field of the session contract", () => {
@@ -33,6 +34,20 @@ describe("buildSessionFile", () => {
       recorder: { extensionVersion: "0.1.0", userAgent: "UA" },
       events: [event],
     });
+  });
+
+  it("leaves the audio out when it is not saved (v2)", () => {
+    const withoutAudio = buildSessionFile({
+      id: "2026-09-26_18-30-05",
+      t0,
+      durationMs: 14250,
+      events: [],
+      extensionVersion: "0.1.0",
+      userAgent: "UA",
+      withAudio: false,
+    });
+    expect(withoutAudio).not.toHaveProperty("audio");
+    expect(withoutAudio.schemaVersion).toBe(2);
   });
 
   it("serializes to JSON without losing anything", () => {

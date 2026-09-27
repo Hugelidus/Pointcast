@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CapturedEventDraft, SessionFile } from "@pointcast/core";
-import type { RecorderStopResult } from "../messages";
+import type { CapturedEventDraft } from "@pointcast/core";
+import type { ProcessingOptions, RecorderStopResult } from "../messages";
+import type { ProcessingJob } from "./session-processor";
 
 const T0 = 1_790_000_000_000;
 
@@ -8,7 +9,10 @@ const microphone = vi.hoisted(() => ({
   endedEarlyAt: undefined as number | undefined,
   stop: async () => new Blob(["webm bytes"], { type: "audio/webm" }),
 }));
-const audio = vi.hoisted(() => ({ recordingToWav: vi.fn() }));
+const audio = vi.hoisted(() => ({
+  decodeRecording: vi.fn<(blob: Blob) => Promise<Float32Array>>(),
+  samplesDurationMs: (samples: Float32Array) => Math.round(samples.length / 16),
+}));
 
 vi.mock("../messages", () => ({ sendMessage: vi.fn(async () => null) }));
 vi.mock("./audio", () => audio);
@@ -36,25 +40,33 @@ const draft: CapturedEventDraft = {
   element: { tag: "button", text: "Export", selector: "#export", selectorUnique: true, path: "button", html: "<button>Export</button>" },
 };
 
+const OPTIONS: ProcessingOptions = { keepAudio: false, deadline: T0 + 600_000 };
+
+function newRecorder() {
+  const jobs: ProcessingJob[] = [];
+  return { recorder: new Recorder((job) => jobs.push(job)), jobs };
+}
+
 async function recordOneEvent() {
-  const recorder = new Recorder();
+  const { recorder, jobs } = newRecorder();
   await recorder.handle({ to: "offscreen", type: "recorder-start" });
   await recorder.handle({ to: "offscreen", type: "capture-event", draft });
-  return recorder;
+  return { recorder, jobs };
 }
 
 const stop = (recorder: InstanceType<typeof Recorder>) =>
-  recorder.handle({ to: "offscreen", type: "recorder-stop", extensionVersion: "0.1.0", sessionId: "2026-09-26_18-30-05" }) as Promise<RecorderStopResult>;
-
-async function savedSession(result: RecorderStopResult): Promise<SessionFile> {
-  if (!result.ok) throw new Error(result.error);
-  return JSON.parse(await (await fetch(result.sessionUrl)).text()) as SessionFile;
-}
+  recorder.handle({
+    to: "offscreen",
+    type: "recorder-stop",
+    extensionVersion: "0.1.0",
+    sessionId: "2026-09-26_18-30-05",
+    options: OPTIONS,
+  }) as Promise<RecorderStopResult>;
 
 describe("Recorder capture", () => {
   it("reports the count and a summary of the event it accepted, for the popup", async () => {
     vi.mocked(sendMessage).mockClear();
-    const recorder = await recordOneEvent();
+    const { recorder } = await recordOneEvent();
     await recorder.handle({ to: "offscreen", type: "capture-event", draft: { ...draft, gesture: "click" } });
 
     expect(vi.mocked(sendMessage).mock.calls.map(([message]) => message)).toEqual([
@@ -67,44 +79,53 @@ describe("Recorder capture", () => {
 describe("Recorder stop", () => {
   beforeEach(() => {
     microphone.endedEarlyAt = undefined;
-    audio.recordingToWav.mockReset();
-    audio.recordingToWav.mockResolvedValue({ wav: new Blob(["RIFF"], { type: "audio/wav" }), durationMs: 4000 });
+    audio.decodeRecording.mockReset();
+    audio.decodeRecording.mockResolvedValue(new Float32Array(64_000));
   });
 
-  it("saves audio.wav and session.json with the id the service worker chose", async () => {
-    const result = await stop(await recordOneEvent());
-    expect(result).toMatchObject({ ok: true, sessionId: "2026-09-26_18-30-05", audioFileName: "audio.wav", eventCount: 1 });
-    expect(result.ok && result.warning).toBeFalsy();
-    expect((await savedSession(result)).id).toBe("2026-09-26_18-30-05");
+  it("answers once the audio is decoded, and hands the session over for processing", async () => {
+    const { recorder, jobs } = await recordOneEvent();
+    expect(await stop(recorder)).toEqual({ ok: true, sessionId: "2026-09-26_18-30-05", durationMs: 4000, eventCount: 1 });
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({
+      sessionId: "2026-09-26_18-30-05",
+      t0: T0,
+      extensionVersion: "0.1.0",
+      audio: { decoded: true },
+      warnings: [],
+      options: OPTIONS,
+    });
+    expect(jobs[0]?.events.map((event) => event.id)).toEqual(["e1"]);
   });
 
   it("keeps every event and the raw recording when the audio cannot be decoded", async () => {
-    audio.recordingToWav.mockRejectedValue(new Error("Unable to decode audio data"));
-    const result = await stop(await recordOneEvent());
+    audio.decodeRecording.mockRejectedValue(new Error("Unable to decode audio data"));
+    const { recorder, jobs } = await recordOneEvent();
 
-    expect(result).toMatchObject({ ok: true, audioFileName: "audio.webm", eventCount: 1 });
-    expect(result.ok && result.warning).toMatch(/could not be converted.*ffmpeg/);
-    const session = await savedSession(result);
-    expect(session.events.map((event) => event.id)).toEqual(["e1"]);
-    expect(session.durationMs).toBeGreaterThanOrEqual(0);
-    if (result.ok) expect(await (await fetch(result.audioUrl)).text()).toBe("webm bytes");
+    expect(await stop(recorder)).toMatchObject({ ok: true, eventCount: 1 });
+    const job = jobs[0];
+    expect(job?.audio).toMatchObject({ decoded: false, error: "Unable to decode audio data" });
+    if (job?.audio.decoded === false) expect(await job.audio.raw.text()).toBe("webm bytes");
+    expect(job?.events).toHaveLength(1);
   });
 
   it("tells the user when the microphone stopped by itself", async () => {
     microphone.endedEarlyAt = T0 + 65_000;
-    const result = await stop(await recordOneEvent());
-    expect(result.ok && result.warning).toMatch(/stopped by itself 01:05 into the recording/);
+    const { recorder, jobs } = await recordOneEvent();
+    await stop(recorder);
+    expect(jobs[0]?.warnings.join(" ")).toMatch(/stopped by itself 01:05 into the recording/);
   });
 
-  it("answers a repeated stop (service worker restarted mid-stop) with the same files", async () => {
-    const recorder = await recordOneEvent();
+  it("answers a repeated stop (service worker restarted mid-stop) the same way, and processes once", async () => {
+    const { recorder, jobs } = await recordOneEvent();
     const first = await stop(recorder);
     const second = await stop(recorder);
     expect(second).toEqual(first);
-    expect(audio.recordingToWav).toHaveBeenCalledTimes(1);
+    expect(audio.decodeRecording).toHaveBeenCalledTimes(1);
+    expect(jobs).toHaveLength(1);
   });
 
   it("refuses to stop when nothing was ever recorded", async () => {
-    expect(await stop(new Recorder())).toEqual({ ok: false, error: "Not recording" });
+    expect(await stop(newRecorder().recorder)).toEqual({ ok: false, error: "Not recording" });
   });
 });

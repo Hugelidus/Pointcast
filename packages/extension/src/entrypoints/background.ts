@@ -1,15 +1,21 @@
 import { browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
 import {
+  abandonOverdueProcessing,
+  finishProcessing,
   finishSessionIfSaved,
+  PROCESSING_ALARM,
   recordEventCount,
+  recordProcessingProgress,
   recoverInterruptedTransition,
   startRecording,
   stopRecording,
   toggleRecording,
 } from "../background/commands";
 import { attachToOpenTabs, attachToTab } from "../background/content-scripts";
+import { createSerialQueue } from "../background/serial";
 import { createShortcutHandler } from "../background/shortcut";
+import { appendE2eRecord } from "../background/e2e-records";
 import { listenFor } from "../messages";
 import { readState } from "../state-store";
 
@@ -21,35 +27,45 @@ export default defineBackground(() => {
   // status (not secret) to show the REC indicator and follow changes without polling.
   void browser.storage.session.setAccessLevel({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" });
 
-  // A state left busy by a previous, stopped instance is repaired before anything else reads
-  // it. This promise belongs to this instance only; it is not session state (D6).
-  const recovered = recoverInterruptedTransition().catch((error: unknown) => {
+  // Handlers that change the recorder state run one at a time (serial.ts). The repair of a state
+  // left busy by a previous, stopped instance goes first, before anything else reads it.
+  // `recovered` belongs to this instance only; it is not session state (D6).
+  const serially = createSerialQueue();
+  const recovered = serially(recoverInterruptedTransition).catch((error: unknown) => {
     console.error("[pointcast] could not recover the recorder state", error);
   });
 
   listenFor("background", async (message) => {
-    await recovered;
     switch (message.type) {
       case "start":
-        return startRecording();
+        return serially(startRecording);
       case "stop":
-        return stopRecording();
+        return serially(stopRecording);
       case "get-state":
+        // Read-only, so not queued behind a long stop, but never before the repair.
+        await recovered;
         return readState();
       case "event-count":
+        await recovered;
         await recordEventCount(message.count, message.lastEvent);
         return null;
       case "attach-tab":
+        await recovered;
         return attachToTab(message.tabId);
+      case "processing-progress":
+        await serially(() => recordProcessingProgress(message.sessionId, message.progress));
+        return null;
+      case "processing-done":
+        return serially(() => finishProcessing(message.sessionId, message.result));
+      case "e2e-record":
+        await serially(() => appendE2eRecord(message.record));
+        return null;
     }
   });
 
   // The Record/Stop keyboard shortcut (chrome://extensions/shortcuts). Chrome wakes a stopped
   // worker for it, so it must be registered here, in the first turn, like the listeners above.
-  const onShortcut = createShortcutHandler(async () => {
-    await recovered;
-    return toggleRecording();
-  });
+  const onShortcut = createShortcutHandler(() => serially(toggleRecording));
   browser.commands.onCommand.addListener((command) => {
     void onShortcut(command);
   });
@@ -62,6 +78,11 @@ export default defineBackground(() => {
   });
 
   browser.downloads.onChanged.addListener((delta) => {
-    if (delta.state) void recovered.then(finishSessionIfSaved);
+    if (delta.state) void serially(finishSessionIfSaved);
+  });
+
+  // The processing timeout (commands.ts PROCESSING_ALARM): alarms wake a stopped worker.
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === PROCESSING_ALARM) void serially(abandonOverdueProcessing);
   });
 });

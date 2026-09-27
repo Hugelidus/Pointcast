@@ -7,6 +7,10 @@ declare namespace chrome {
   namespace storage.session {
     function get(keys: string | string[] | null): Promise<Record<string, unknown>>;
   }
+  namespace storage.local {
+    function get(keys: string | string[] | null): Promise<Record<string, unknown>>;
+    function set(items: Record<string, unknown>): Promise<void>;
+  }
   namespace downloads {
     interface DownloadItem {
       id: number;
@@ -18,6 +22,7 @@ declare namespace chrome {
   }
   namespace action {
     function getBadgeText(details: object): Promise<string>;
+    function getBadgeBackgroundColor(details: object): Promise<[number, number, number, number]>;
   }
   namespace commands {
     interface Command {

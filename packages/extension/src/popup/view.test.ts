@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { formatElapsed, lastEventText, popupView, shortcutHint, tabCaptureView } from "./view";
+import type { RecorderState } from "../recorder-state";
+import {
+  formatElapsed,
+  lastEventText,
+  popupView,
+  processingPanel,
+  resultView,
+  shortcutHint,
+  tabCaptureView,
+} from "./view";
 
 describe("popupView", () => {
   it("offers Record when idle and Stop while recording", () => {
@@ -11,9 +20,26 @@ describe("popupView", () => {
     });
   });
 
-  it("disables the button during transitions", () => {
+  it("disables the button during transitions and while processing", () => {
     expect(popupView({ status: "starting" }).buttonEnabled).toBe(false);
     expect(popupView({ status: "stopping", t0: 1 }).buttonEnabled).toBe(false);
+    expect(popupView({ status: "processing", t0: 1 })).toMatchObject({
+      statusText: "Processing…",
+      buttonText: "Record",
+      buttonEnabled: false,
+    });
+  });
+
+  it("says the Markdown is on the clipboard when it is", () => {
+    const state: RecorderState = {
+      status: "idle",
+      lastSessionId: "s1",
+      lastResult: { sessionId: "s1", finishedAt: 1, copied: true, audioMs: 12_000, processingMs: 5_000 },
+    };
+    expect(popupView(state).message).toEqual({
+      text: "Copied — paste it into your agent. Saved to Downloads/pointcast/s1/",
+      isError: false,
+    });
   });
 
   it("tells where the last session was saved, unless there is an error", () => {
@@ -108,5 +134,43 @@ describe("formatElapsed", () => {
     expect(formatElapsed(65_999)).toBe("01:05");
     expect(formatElapsed(3_723_000)).toBe("1:02:03");
     expect(formatElapsed(-500)).toBe("00:00");
+  });
+});
+
+describe("processingPanel", () => {
+  const info = { startedAt: 1_000, audioMs: 12_000, estimatedEnd: 11_000, deadline: 999_999, firstRun: false } as const;
+
+  it("shows the estimate while stopping and processing, and nothing otherwise", () => {
+    const panel = processingPanel({ status: "processing", processing: { ...info, stage: "transcribing" } }, 6_000);
+    expect(panel).toMatchObject({ text: "Processing… ~0:05", fraction: 0.5 });
+    expect(panel?.detail).toMatch(/^0:12 of audio\. The time is estimated from earlier runs/);
+    expect(processingPanel({ status: "idle" }, 6_000)).toBeNull();
+  });
+
+  it("explains the one-time model download on the first run", () => {
+    const panel = processingPanel(
+      { status: "processing", processing: { ...info, firstRun: true, stage: "downloading-model", loadedBytes: 100e6, totalBytes: 291e6 } },
+      6_000,
+    );
+    expect(panel?.text).toBe("Downloading the speech model (first time only)… 100 / 291 MB");
+    expect(panel?.detail).toMatch(/downloaded once \(291 MB\)/);
+  });
+});
+
+describe("resultView", () => {
+  const lastResult = { sessionId: "s1", finishedAt: 1, copied: true, downloadId: 7, audioMs: 12_000, processingMs: 6_400 };
+
+  it("offers Copy again and Show in folder after a good run, with how long it took", () => {
+    expect(resultView({ status: "idle", lastSessionId: "s1", lastResult }, true)).toEqual({
+      copyAgain: true,
+      showInFolder: 7,
+      timing: "0:12 of audio processed in 0:07.",
+    });
+  });
+
+  it("does not offer to copy a failed session's (or a missing) Markdown", () => {
+    expect(resultView({ status: "idle", lastResult, error: "Could not transcribe." }, true)?.copyAgain).toBe(false);
+    expect(resultView({ status: "idle", lastResult }, false)?.copyAgain).toBe(false);
+    expect(resultView({ status: "recording", t0: 1, lastResult }, true)).toBeNull();
   });
 });

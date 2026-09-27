@@ -20,8 +20,9 @@ export async function ensureOffscreenDocument(): Promise<void> {
     url: OFFSCREEN_PATH,
     // USER_MEDIA: the document exists to hold a getUserMedia stream. Chrome does not
     // auto-close documents with this reason, unlike AUDIO_PLAYBACK after 30 s of silence.
-    reasons: ["USER_MEDIA"],
-    justification: "Record the microphone while the user narrates a pointcast session.",
+    // WORKERS: after Stop it runs Whisper in a worker; CLIPBOARD: it copies the Markdown.
+    reasons: ["USER_MEDIA", "WORKERS", "CLIPBOARD"],
+    justification: "Record the microphone, transcribe it locally and copy the resulting Markdown.",
   });
 }
 

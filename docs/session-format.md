@@ -14,7 +14,7 @@ A recording produces one folder, `Downloads/pointcast/<session-id>/`:
 `schemaVersion` in `session.json` says which version wrote the folder. The CLI reads both.
 
 - **v1** (until 2026-09-27): the extension saves `audio.wav` + `session.json`; the CLI transcribes the audio into `words.json` and writes `session.md`.
-- **v2** (since 2026-09-27): the extension transcribes in the browser ([D1 note](decisions.md#d1-transcription--whisper-via-transformersjs-locally)) and saves `session.json` + `words.json` + `session.md`. `audio` is optional: it is present, and `audio.wav` exists, only when the audio was saved. Nothing else changed.
+- **v2** (since 2026-09-27): the extension transcribes in the browser ([D1 note](decisions.md#d1-transcription--whisper-via-transformersjs-locally)) and saves `session.json` + `words.json` + `session.md`. `audio` is optional: it is present, and `audio.wav` exists, only when the audio was saved: with the popup's *Keep audio*, when the language had to be guessed, or when transcription failed (then there is no `words.json` or `session.md`, and `pointcast process` finishes the job). Nothing else changed.
 
 The CLI never needs the audio when `words.json` is there: `pointcast process` re-runs fusion and rendering from `session.json` + `words.json`. `words.json` is a cache of the slow step: delete it and the CLI transcribes the audio again, which needs `audio.wav`. A folder with neither `words.json` nor audio cannot be processed, and the CLI says so. `words.json` has its own `schemaVersion`, still 1.
 

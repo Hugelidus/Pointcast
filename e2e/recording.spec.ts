@@ -3,7 +3,9 @@ import { PORT_A } from "./support/paths";
 import {
   readRecorder,
   readSavedSession,
+  savedWav,
   sendDraftFromContentScript,
+  setSettings,
   startFromPopup,
   stopFromPopup,
   SYNTHETIC_ELEMENT,
@@ -11,16 +13,19 @@ import {
 
 const RECORD_MS = 3000;
 
-test("popup Record/Stop saves a 16 kHz mono WAV and a valid session.json", async ({
+test("popup Record/Stop saves a 16 kHz mono WAV and a valid session.json when the audio is kept", async ({
   extensionPage: popup,
   downloadsDir,
 }) => {
+  await setSettings(popup, { keepAudio: true });
   const t0 = await startFromPopup(popup);
   await popup.waitForTimeout(RECORD_MS);
   await expect(popup.locator("#elapsed")).not.toHaveText("00:00");
   const { stoppedAt, sessionId } = await stopFromPopup(popup);
 
-  const { session, wav } = await readSavedSession(popup, downloadsDir, sessionId);
+  const saved = await readSavedSession(popup, downloadsDir, sessionId);
+  const { session } = saved;
+  const wav = savedWav(saved);
   expect(wav).toMatchObject({ sampleRate: 16000, channels: 1, bitsPerSample: 16 });
   // The audio must cover the time between the recorder start (t0) and the Stop press.
   expect(Math.abs(wav.durationMs - (stoppedAt - t0))).toBeLessThan(500);

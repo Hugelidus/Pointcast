@@ -1,26 +1,18 @@
 import { browser } from "wxt/browser";
 import { SESSIONS_FOLDER } from "@pointcast/core";
-import { SESSION_FILE_NAME } from "../offscreen/session-file";
-
-export interface SessionFileUrls {
-  sessionId: string;
-  audioUrl: string;
-  /** audio.wav, or the raw recording's name when it could not be converted. */
-  audioFileName: string;
-  sessionUrl: string;
-}
+import type { SessionFileUrl } from "../messages";
 
 /** Downloads/pointcast/<session-id>/<file>: extensions can only write inside Downloads (D6). */
 export function sessionFilePath(sessionId: string, fileName: string): string {
   return `${SESSIONS_FOLDER}/${sessionId}/${fileName}`;
 }
 
-/** Starts both downloads and returns their ids; completion is tracked through downloads.onChanged. */
-export async function startSessionDownloads(files: SessionFileUrls): Promise<number[]> {
-  const download = (url: string, fileName: string) =>
+/** Starts every download and returns their ids, in order; completion is tracked through downloads.onChanged. */
+export async function startSessionDownloads(sessionId: string, files: readonly SessionFileUrl[]): Promise<number[]> {
+  const download = ({ url, fileName }: SessionFileUrl) =>
     browser.downloads.download({
       url,
-      filename: sessionFilePath(files.sessionId, fileName),
+      filename: sessionFilePath(sessionId, fileName),
       // Never ask where to save, even if the user enabled "Ask where to save each file":
       // the CLI finds sessions by their fixed location.
       saveAs: false,
@@ -28,7 +20,7 @@ export async function startSessionDownloads(files: SessionFileUrls): Promise<num
       // so this only matters if the history was cleared while the folder still exists.
       conflictAction: "uniquify",
     });
-  return Promise.all([download(files.audioUrl, files.audioFileName), download(files.sessionUrl, SESSION_FILE_NAME)]);
+  return Promise.all(files.map(download));
 }
 
 /**

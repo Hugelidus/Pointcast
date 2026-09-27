@@ -1,7 +1,10 @@
 import { browser } from "wxt/browser";
+import { parseSettings, SETTINGS_KEY, type Settings } from "./processing/settings";
+import { parseStats, STATS_KEY, type ProcessingStats } from "./processing/stats";
 import {
   EVENT_COUNT_KEY,
   LAST_EVENT_KEY,
+  LAST_MARKDOWN_KEY,
   parseLastEvent,
   parseState,
   STATE_KEY,
@@ -68,4 +71,38 @@ export function watchStore(onChange: (changes: StoredChanges) => void): () => vo
   };
   browser.storage.onChanged.addListener(listener);
   return () => browser.storage.onChanged.removeListener(listener);
+}
+
+/** The last session's Markdown, for "Copy again"; undefined when there is none. */
+export async function readLastMarkdown(): Promise<string | undefined> {
+  const stored = await area.get(LAST_MARKDOWN_KEY);
+  const markdown = stored[LAST_MARKDOWN_KEY];
+  return typeof markdown === "string" ? markdown : undefined;
+}
+
+export async function writeLastMarkdown(markdown: string): Promise<void> {
+  await area.set({ [LAST_MARKDOWN_KEY]: markdown });
+}
+
+/** chrome.storage.local: settings and what earlier runs taught must survive browser restarts. */
+const persistent = browser.storage.local;
+
+export async function readSettings(): Promise<Settings> {
+  const stored = await persistent.get(SETTINGS_KEY);
+  return parseSettings(stored[SETTINGS_KEY]);
+}
+
+/** Only the popup writes settings. */
+export async function writeSettings(settings: Settings): Promise<void> {
+  await persistent.set({ [SETTINGS_KEY]: settings });
+}
+
+export async function readStats(): Promise<ProcessingStats> {
+  const stored = await persistent.get(STATS_KEY);
+  return parseStats(stored[STATS_KEY]);
+}
+
+/** Only the service worker writes stats, once per processed session. */
+export async function writeStats(stats: ProcessingStats): Promise<void> {
+  await persistent.set({ [STATS_KEY]: stats });
 }

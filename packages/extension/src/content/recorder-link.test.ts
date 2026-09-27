@@ -18,21 +18,30 @@ vi.mock("../state-store", () => ({
   },
 }));
 
-const { followRecording } = await import("./recorder-link");
+const { followState } = await import("./recorder-link");
 
-describe("followRecording", () => {
+describe("followState", () => {
   it("follows the initial answer and later changes", async () => {
     const onChange = vi.fn();
-    followRecording(onChange);
+    followState(onChange);
     fake.answer?.({ status: "recording", t0: 1 });
-    await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith(true));
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith({ status: "recording", t0: 1 }));
     fake.storageListener?.({ state: { status: "idle" } });
-    expect(onChange.mock.calls).toEqual([[true], [false]]);
+    expect(onChange.mock.calls).toEqual([[{ status: "recording", t0: 1 }], [{ status: "idle" }]]);
+  });
+
+  it("drops an initial answer older than a change already seen", async () => {
+    const onChange = vi.fn();
+    followState(onChange);
+    fake.storageListener?.({ state: { status: "processing" } });
+    fake.answer?.({ status: "recording", t0: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onChange.mock.calls).toEqual([[{ status: "processing" }]]);
   });
 
   it("ignores an answer that arrives after unsubscribing (a copy replaced by a newer one)", async () => {
     const onChange = vi.fn();
-    const unfollow = followRecording(onChange);
+    const unfollow = followState(onChange);
     const answer = fake.answer;
     unfollow();
     answer?.({ status: "recording", t0: 1 });

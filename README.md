@@ -12,7 +12,7 @@
 
 1. Press **Record** in the browser extension and talk while you use your app on `localhost`.
 2. **Alt+click** or select text on whatever you're talking about.
-3. Press **Stop**. pointcast transcribes your voice locally and writes a compact Markdown spec where each gesture sits next to the words you said:
+3. Press **Stop**. pointcast transcribes your voice locally, in the browser, and copies a compact Markdown spec where each gesture sits next to the words you said:
 
 ```markdown
 This *[00:04 · th «Quantity» · e1]* should be sortable, and this
@@ -25,7 +25,7 @@ This *[00:04 · th «Quantity» · e1]* should be sortable, and this
 - html: `<th>Quantity</th>`
 ```
 
-4. Hand the file to Claude Code, Cursor or any agent.
+4. Paste it into Claude Code, Cursor or any agent.
 
 ## Principles
 
@@ -36,29 +36,25 @@ This *[00:04 · th «Quantity» · e1]* should be sortable, and this
 
 ## Roadmap
 
-- **Phase 1** — extension records audio + pointed elements; CLI transcribes and writes the Markdown.
+- **Phase 1** — extension records audio + pointed elements, transcribes in the browser and copies the Markdown; the CLI re-processes sessions.
 - **Phase 2** — source locations (`file:line`) from existing dev plugins, plus our own injectors where none exist.
-- **Phase 3** — everything inside the extension, and an MCP server so agents can fetch the latest recording.
+- **Phase 3** — an MCP server so agents can fetch the latest recording.
 
 Design decisions and their rationale: [docs/decisions.md](docs/decisions.md).
 
 ## Try it locally
 
-Nothing is published yet, but the whole loop runs from this repository (Chrome and Node ≥ 22.12 with pnpm).
+Nothing is published yet, but the whole loop runs from this repository (Chrome, and Node ≥ 22.12 with pnpm to build it).
 
 1. **Build and load the extension.** Run `pnpm install`, then `pnpm build`. In Chrome, open `chrome://extensions`, turn on *Developer mode*, choose *Load unpacked* and pick `packages/extension/.output/chrome-mv3`.
 2. **Open an app on a local host.** `pnpm playground` serves test pages on http://localhost:5500. pointcast only runs on `localhost`, `127.0.0.1`, `[::1]`, `*.localhost` and `*.test`, on any port.
-3. **Record.** Click the pointcast icon and press **Record**. The first time, a page asks for the microphone: allow it, then press Record again. The popup says whether the current tab is captured; while recording it should read *Capturing this tab*. Talk while you **Alt+click** things (the app does not react) or select text; only those two gestures are recorded, so a plain click reaches the app exactly as if pointcast were not there. The popup shows the last element it captured. Press **Stop**. **Alt+Shift+S** starts and stops recording without opening the popup (change it in `chrome://extensions/shortcuts`).
-4. **Process.** The session is saved to `Downloads/pointcast/<session-id>/`. Then run:
+3. **Record.** Click the pointcast icon and press **Record**. The first time, a page asks for the microphone: allow it, then press Record again. The popup says whether the current tab is captured; while recording it should read *Capturing this tab*. Talk while you **Alt+click** things (the app does not react) or select text; only those two gestures are recorded, so a plain click reaches the app exactly as if pointcast were not there. The popup shows the last element it captured. **Alt+Shift+S** starts and stops recording without opening the popup (change it in `chrome://extensions/shortcuts`).
+4. **Stop.** Press **Stop** (or Alt+Shift+S). pointcast transcribes your voice on your machine, in the browser, and puts the Markdown in the clipboard. The pill in the page corner turns from *REC* into *Processing… ~0:05* with a progress bar, then says *✓ Copied — paste it into your agent*. The toolbar icon shows *…* and then *✓*, and a notification appears when it is done. The time is an estimate from the length of the recording and the speed measured on your machine in earlier runs. The first time, the Whisper model is downloaded once (291 MB, `Xenova/whisper-base`) and kept in the browser; the popup shows the download in MB. On a desktop CPU, 12 s of speech takes about 5 s, and a minute takes about 17 s.
+5. **Paste it into your coding agent.** The popup has **Copy again** and **Show in folder**. The session is saved to `Downloads/pointcast/<session-id>/`: `session.md` (the Markdown), `words.json` (the transcript) and `session.json` (the events).
 
-   ```bash
-   pnpm pointcast process            # latest session; or: pnpm pointcast process <session-dir>
-   ```
+The popup's **Settings**: the spoken **Language** (*Auto-detect* by default; when detection is unsure, pointcast uses the language of your previous session, or its best guess, and says so), **Keep audio** (also saves `audio.wav`), and **Notify when done**. When something goes wrong, the popup says what happened, and the session is still saved with its audio so the CLI can finish it.
 
-   The first run downloads the Whisper model once (about 280 MB, `Xenova/whisper-base`). The spoken language is detected. If detection is unsure, the CLI asks for `--language es`; you can also set `POINTCAST_LANGUAGE`.
-5. **Paste it into your coding agent.** `process` writes `session.md` next to the recording and also copies it to the clipboard (`--no-copy` turns that off).
-
-If Chrome saves downloads somewhere other than your Downloads folder, pass `--dir <that folder>/pointcast` or set `POINTCAST_DIR`.
+**The CLI is optional.** `pnpm pointcast process` re-renders the latest session (or `pnpm pointcast process <session-dir>`) after a change to fusion or rendering, reusing `words.json`. With the audio it can transcribe again (`--force`, `--language es`) or use an OpenAI-compatible endpoint (`--engine openai`), and Node is faster than the browser on slow machines. If Chrome saves downloads somewhere other than your Downloads folder, pass `--dir <that folder>/pointcast` or set `POINTCAST_DIR`.
 
 ## Development
 
@@ -72,7 +68,7 @@ pnpm playground    # test pages on http://localhost:5500
 
 pnpm dev           # opens Chrome with the extension; reloads it when you edit the code (WXT)
 pnpm build         # production build in packages/extension/.output/chrome-mv3
-pnpm e2e           # builds, then runs the extension in headless Chromium (Playwright)
+pnpm e2e           # builds the e2e flavor (.output/chrome-mv3-e2e), then runs it in headless Chromium (Playwright)
 ```
 
 CLI, from the repository root (paths are relative to where you run it):
@@ -85,6 +81,8 @@ pnpm pointcast --help                                                # every opt
 ```
 
 `process` reuses `words.json` when it exists, so re-running it after a change to fusion or rendering takes milliseconds; `--force` transcribes again. `--engine openai` sends the audio to an OpenAI-compatible endpoint instead (`POINTCAST_API_BASE`, `POINTCAST_API_KEY`; `OPENAI_API_KEY` is only used for api.openai.com).
+
+`pnpm e2e` never downloads the model, touches the real clipboard or shows notifications: the e2e build records the clipboard and notifications instead, and the harness serves `Xenova/whisper-base` from transformers.js' cache in `node_modules` (filled by the CLI's first transcription, or once with `node scripts/download-model.mjs`).
 
 Slow tests that run the real model: `POINTCAST_SLOW=1 pnpm vitest run packages/cli/src/process/run.slow.test.ts packages/cli/src/transcribe/local.slow.test.ts`. Model benchmark: `cd packages/cli && ./node_modules/.bin/tsx ../../scripts/bench/transcribe.ts` (results in `scripts/bench/results.json`).
 

@@ -92,7 +92,9 @@ test("a tab left open across an extension reload is captured", async ({ context,
   expect.soft(summary(session), "events in session.json").toEqual([`point button «Delete» ${APP_URL}`]);
   // One new copy, injected once: not again when the recording started.
   expect.soft(await starts(), "content script copies started after the reload").toBe(1);
-  await expect(app.locator(INDICATOR_HOST)).toHaveCount(0);
+  // REC ends with the recording; the pill then shows "✓ Copied" for a few seconds and goes away.
+  await expect(app.locator(INDICATOR)).toHaveCount(0);
+  await expect(app.locator(INDICATOR_HOST)).toHaveCount(0, { timeout: 10_000 });
 });
 
 test("a tab left open while the extension was disabled and enabled again is attached when recording starts", async ({

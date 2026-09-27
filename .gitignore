@@ -14,6 +14,8 @@ coverage/
 
 .env
 .env.*
+# Not a secret: the e2e build's local model host (packages/extension/src/build-env.ts).
+!packages/extension/.env.e2e
 
 # Local Claude Code session config
 .claude/

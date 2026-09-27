@@ -1,16 +1,33 @@
 import { browser } from "wxt/browser";
-import { sendMessage, type CommandResult } from "../messages";
-import { toggleCommand, type RecorderState } from "../recorder-state";
+import { SESSIONS_FOLDER } from "@pointcast/core";
+import type { TranscriptionProgress } from "@pointcast/transcribe";
+import { sendMessage, type CommandResult, type ProcessingOptions, type ProcessingResult } from "../messages";
+import { processingEstimateMs, transcriptionEstimateMs, type ProcessingInfo } from "../processing/progress";
+import { chosenLanguage } from "../processing/settings";
+import { learnFromRun } from "../processing/stats";
+import { toggleCommand, type LastResult, type RecorderState } from "../recorder-state";
 import { formatSessionId, nextFreeSessionId } from "../session-id";
-import { readState, resetCapturedEvents, writeCapturedEvent, writeEventCount, writeState } from "../state-store";
-import { showBadge } from "./badge";
+import {
+  readSettings,
+  readState,
+  readStats,
+  resetCapturedEvents,
+  writeCapturedEvent,
+  writeEventCount,
+  writeLastMarkdown,
+  writeState,
+  writeStats,
+} from "../state-store";
+import { showBadge, showOutcomeBadge } from "./badge";
 import { attachToOpenTabs } from "./content-scripts";
+import { notify } from "./notify";
 import { closeOffscreenDocument, ensureOffscreenDocument, hasOffscreenDocument } from "./offscreen-document";
 import { downloadsOutcome, sessionIdsInHistory, startSessionDownloads } from "./session-downloads";
 
 /**
  * The service worker's command handlers. Each one reads the state from storage, acts, and
- * writes the new state back: nothing survives in variables between events (D6).
+ * writes the new state back: nothing survives in variables between events (D6). background.ts
+ * runs them one at a time, so two handlers never interleave their read-modify-write cycles.
  */
 
 /** getUserMedia and the recorder start take well under a second; this only catches a hang. */
@@ -18,25 +35,65 @@ export const START_TIMEOUT_MS = 20_000;
 /**
  * Stopping decodes and resamples the whole recording, which takes seconds even for an hour of
  * audio. Chrome ends a service worker event that runs for 5 minutes, so give up before that.
+ * Transcription is not part of it: the recorder answers once the audio is decoded.
  */
 export const STOP_TIMEOUT_MS = 180_000;
+
+/**
+ * How long processing may take: 10 minutes (the first run downloads 291 MB) plus twice the
+ * audio length. The spike transcribed a minute of audio in 17 s, so this only catches a hang.
+ */
+export function processingDeadline(stoppedAt: number, audioMs: number): number {
+  return stoppedAt + 10 * 60_000 + 2 * audioMs;
+}
+
+/**
+ * The alarm that ends a processing state nobody finishes (the offscreen document crashed or was
+ * closed). The offscreen document enforces the deadline itself and saves what it has; the alarm
+ * fires a minute later, only if that did not happen. An alarm, not a timer: timers die with
+ * the service worker, alarms wake it up (D6).
+ */
+export const PROCESSING_ALARM = "pointcast-processing-timeout";
+const ALARM_GRACE_MS = 60_000;
 
 async function setState(state: RecorderState): Promise<void> {
   await writeState(state);
   await showBadge(state);
 }
 
+interface Outcome {
+  lastSessionId?: string;
+  error?: string;
+  warning?: string;
+  lastResult?: LastResult;
+}
+
 /** Back to idle, keeping where the last session went so the popup can still show it. */
-function idle(
-  previous: RecorderState,
-  outcome: { lastSessionId?: string; error?: string; warning?: string } = {},
-): RecorderState {
+function idle(previous: RecorderState, outcome: Outcome = {}): RecorderState {
   const lastSessionId = outcome.lastSessionId ?? previous.lastSessionId;
+  const lastResult = outcome.lastResult ?? previous.lastResult;
   return {
     status: "idle",
     ...(lastSessionId ? { lastSessionId } : {}),
+    ...(lastResult ? { lastResult } : {}),
     ...(outcome.error ? { error: outcome.error } : {}),
     ...(outcome.warning ? { warning: outcome.warning } : {}),
+  };
+}
+
+/**
+ * How the processing of `state` ended, now. Set on success and on failure alike, so the pill can
+ * show the outcome for a moment (processing/progress.ts pillView) whichever way it went.
+ */
+function endedNow(state: RecorderState): LastResult {
+  const finishedAt = Date.now();
+  return {
+    sessionId: state.sessionId ?? "",
+    copied: false,
+    audioMs: state.processing?.audioMs ?? 0,
+    ...state.pendingResult,
+    finishedAt,
+    processingMs: finishedAt - (state.processing?.startedAt ?? finishedAt),
   };
 }
 
@@ -101,49 +158,165 @@ export async function stopRecording(): Promise<CommandResult> {
   const state = await readState();
   if (state.status !== "recording") return { ok: false, error: `Cannot stop while ${state.status}.` };
 
+  const stoppedAt = Date.now();
+  // The wall-clock length until the recorder reports the decoded one.
+  const audioMs = Math.max(0, stoppedAt - (state.t0 ?? stoppedAt));
+  const stats = await readStats();
+  const firstRun = !stats.modelReady;
+  const processing: ProcessingInfo = {
+    startedAt: stoppedAt,
+    audioMs,
+    stage: "stopping",
+    estimatedEnd: stoppedAt + processingEstimateMs(audioMs, stats.speed, firstRun),
+    deadline: processingDeadline(stoppedAt, audioMs),
+    firstRun,
+  };
   // The id is stored before asking the recorder, so a restarted service worker can resume
   // this stop with the same folder name (recoverInterruptedTransition).
-  const stopping: RecorderState = { ...state, status: "stopping", sessionId: await chooseSessionId(state) };
+  const stopping: RecorderState = { ...state, status: "stopping", sessionId: await chooseSessionId(state), processing };
   await setState(stopping);
-  return saveRecording(stopping);
+  await browser.alarms.create(PROCESSING_ALARM, { when: processing.deadline + ALARM_GRACE_MS });
+  return askRecorderToStop(stopping);
 }
 
-/** Asks the recorder for the files and starts their downloads; state must be "stopping" with a sessionId. */
-async function saveRecording(state: RecorderState): Promise<CommandResult> {
+/** The popup's settings and what earlier runs taught, for the offscreen document. */
+async function processingOptions(deadline: number): Promise<ProcessingOptions> {
+  const [settings, stats] = await Promise.all([readSettings(), readStats()]);
+  const language = chosenLanguage(settings);
+  return {
+    ...(language ? { language } : {}),
+    ...(stats.lastLanguage ? { fallbackLanguage: stats.lastLanguage } : {}),
+    keepAudio: settings.keepAudio,
+    deadline,
+  };
+}
+
+/**
+ * Asks the recorder to stop; state must be "stopping" with a sessionId and processing info.
+ * The recorder answers once the audio is decoded, then processes on its own and reports with
+ * "processing-done" (finishProcessing).
+ */
+async function askRecorderToStop(state: RecorderState): Promise<CommandResult> {
   try {
+    const sessionId = state.sessionId ?? formatSessionId(new Date(state.t0 ?? Date.now()));
+    const deadline = state.processing?.deadline ?? processingDeadline(Date.now(), 0);
     const result = await withTimeout(
       sendMessage({
         to: "offscreen",
         type: "recorder-stop",
         extensionVersion: browser.runtime.getManifest().version,
-        sessionId: state.sessionId ?? formatSessionId(new Date(state.t0 ?? Date.now())),
+        sessionId,
+        options: await processingOptions(deadline),
       }),
       STOP_TIMEOUT_MS,
       "finish saving",
     );
     if (!result) throw new Error("The recorder did not answer.");
     if (!result.ok) throw new Error(result.error);
-    const pendingDownloads = await startSessionDownloads(result);
     await writeEventCount(result.eventCount);
-    await setState({
-      ...state,
-      status: "stopping",
-      sessionId: result.sessionId,
-      pendingDownloads,
-      ...(result.warning ? { warning: result.warning } : {}),
-    });
-    // Small files may complete before their ids were stored, i.e. before onChanged could
-    // recognise them as ours, so check once right away.
-    await finishSessionIfSaved();
+    const current = await readState();
+    // Already past "stopping" if the recorder reported the end of processing first.
+    if (current.status === "stopping" && current.sessionId === result.sessionId && current.processing) {
+      const stats = await readStats();
+      const { startedAt, firstRun } = current.processing;
+      const audioMs = result.durationMs;
+      await setState({
+        ...current,
+        status: "processing",
+        processing: {
+          ...current.processing,
+          audioMs,
+          stage: firstRun ? "downloading-model" : "transcribing",
+          estimatedEnd: startedAt + processingEstimateMs(audioMs, stats.speed, firstRun),
+        },
+      });
+    }
     return { ok: true };
   } catch (error) {
     // Also the path when the offscreen document is gone (e.g. it crashed): sendMessage then
     // rejects with "Receiving end does not exist", and the state goes back to idle.
     const message = errorMessage(error);
-    await closeOffscreenDocument().catch(() => undefined);
-    await setState(idle(state, { error: message }));
+    await endProcessing();
+    await setState(idle(state, { error: message, lastResult: endedNow(state) }));
+    await announce(false, "pointcast: stopping failed", message);
     return { ok: false, error: message };
   }
+}
+
+/** Frees what processing held: the offscreen document (microphone, worker, blob URLs) and the alarm. */
+async function endProcessing(): Promise<void> {
+  await closeOffscreenDocument().catch(() => undefined);
+  await browser.alarms.clear(PROCESSING_ALARM).catch(() => undefined);
+}
+
+function isProcessing(state: RecorderState, sessionId: string): boolean {
+  return (state.status === "stopping" || state.status === "processing") && state.sessionId === sessionId;
+}
+
+/**
+ * The worker's progress, for the pill and the popup. Only two reports change what they show:
+ * the first-run model download (in MB), and model-ready, from which the time left is estimated
+ * again from this device's transcription speed (processing/progress.ts).
+ */
+export async function recordProcessingProgress(sessionId: string, progress: TranscriptionProgress): Promise<void> {
+  const state = await readState();
+  const info = state.processing;
+  if (!isProcessing(state, sessionId) || !info) return;
+  let next: ProcessingInfo;
+  if (progress.stage === "loading-model" && info.firstRun) {
+    next = { ...info, stage: "downloading-model", loadedBytes: progress.loadedBytes, totalBytes: progress.totalBytes };
+  } else if (progress.stage === "model-ready") {
+    const { speed } = await readStats();
+    next = { ...info, stage: "transcribing", estimatedEnd: Date.now() + transcriptionEstimateMs(info.audioMs, speed) };
+  } else {
+    return;
+  }
+  // No badge change: it stays "…" for the whole job.
+  await writeState({ ...state, processing: next });
+}
+
+/**
+ * The offscreen document finished processing (or gave up and saved what it had): start the
+ * downloads, remember the Markdown for "Copy again" and what this run says about the device's
+ * speed, and finish once the files are saved. Idempotent: the recorder retries the report when
+ * it gets no answer, and a report for another session or a finished one changes nothing.
+ */
+export async function finishProcessing(sessionId: string, result: ProcessingResult): Promise<{ ok: true }> {
+  const state = await readState();
+  if (!isProcessing(state, sessionId) || state.pendingDownloads || !state.processing) return { ok: true };
+
+  if (result.files.length === 0) {
+    await endProcessing();
+    const error = result.error ?? "Processing produced no files.";
+    await setState(idle(state, { error, lastResult: endedNow(state) }));
+    await announce(false, "pointcast: processing failed", error);
+    return { ok: true };
+  }
+
+  const pendingDownloads = await startSessionDownloads(sessionId, result.files);
+  if (result.markdown !== undefined) await writeLastMarkdown(result.markdown);
+  if (result.timings) {
+    const stats = await readStats();
+    await writeStats(learnFromRun(stats, { audioMs: result.audioMs, ...result.timings }, result.language));
+  }
+  await setState({
+    ...state,
+    status: "processing",
+    pendingDownloads,
+    processing: { ...state.processing, stage: "saving" },
+    pendingResult: {
+      sessionId,
+      copied: result.copied,
+      ...(pendingDownloads[0] !== undefined ? { downloadId: pendingDownloads[0] } : {}),
+      audioMs: result.audioMs,
+    },
+    ...(result.error ? { error: result.error } : {}),
+    ...(result.warning ? { warning: result.warning } : {}),
+  });
+  // Small files may complete before their ids were stored, i.e. before onChanged could
+  // recognise them as ours, so check once right away.
+  await finishSessionIfSaved();
+  return { ok: true };
 }
 
 /**
@@ -153,25 +326,72 @@ async function saveRecording(state: RecorderState): Promise<CommandResult> {
  */
 export async function finishSessionIfSaved(): Promise<void> {
   const state = await readState();
-  if (state.status !== "stopping" || !state.pendingDownloads || !state.sessionId) return;
+  if (state.status !== "processing" || !state.pendingDownloads || !state.sessionId) return;
   const outcome = await downloadsOutcome(state.pendingDownloads);
   if (outcome === "in-progress") return;
-  await closeOffscreenDocument();
+  await endProcessing();
+  const sessionId = state.sessionId;
+  if (outcome === "failed") {
+    const error = `Saving session ${sessionId} failed; see chrome://downloads.`;
+    await setState(idle(state, { error, lastResult: endedNow(state) }));
+    await announce(false, "pointcast: saving failed", error);
+    return;
+  }
+  const lastResult = endedNow(state);
   await setState(
-    outcome === "complete"
-      ? idle(state, { lastSessionId: state.sessionId, ...(state.warning ? { warning: state.warning } : {}) })
-      : idle(state, { error: `Saving session ${state.sessionId} failed; see chrome://downloads.` }),
+    idle(state, {
+      lastSessionId: sessionId,
+      lastResult,
+      ...(state.error ? { error: state.error } : {}),
+      ...(state.warning ? { warning: state.warning } : {}),
+    }),
   );
+  const folder = `Downloads/${SESSIONS_FOLDER}/${sessionId}/`;
+  if (state.error) {
+    await announce(false, "pointcast: could not transcribe", `${state.error}`);
+  } else {
+    const done = lastResult.copied ? "Copied — paste it into your agent." : "Saved. Open the pointcast popup to copy it.";
+    await announce(true, "pointcast", `${done} ${state.warning ? "See the popup for a warning. " : ""}Saved to ${folder}`);
+  }
+}
+
+/** The end of processing, on the toolbar icon and as a notification when the user wants one. */
+async function announce(ok: boolean, title: string, message: string): Promise<void> {
+  await showOutcomeBadge(ok);
+  try {
+    if ((await readSettings()).notify) await notify(title, message);
+  } catch (error) {
+    // A missing notification must not undo a saved session.
+    console.error("[pointcast] could not show the notification", error);
+  }
+}
+
+/**
+ * The processing alarm fired. Normally the offscreen document has long reported (and cleared the
+ * alarm); if the state is still busy, the document died or hung, and nothing else would ever end
+ * this state.
+ */
+export async function abandonOverdueProcessing(): Promise<void> {
+  const state = await readState();
+  if (state.status !== "stopping" && state.status !== "processing") return;
+  if (state.pendingDownloads) {
+    await finishSessionIfSaved();
+    return;
+  }
+  await endProcessing();
+  const error = "Processing stopped responding and was abandoned. The recording could not be saved.";
+  await setState(idle(state, { error, lastResult: endedNow(state) }));
+  await announce(false, "pointcast: processing failed", error);
 }
 
 /**
  * Runs once when the service worker starts, before it handles any message.
  *
- * "starting" and "stopping" are only left by the code that entered them, which awaits the
- * offscreen document. If Chrome stopped the service worker during that wait, the new instance
- * would find the state busy forever: the popup's button stays disabled and Record is refused
- * until the browser restarts. A new instance means the old one is gone, so a busy state here
- * is always interrupted: resume what can be resumed, and otherwise go back to idle.
+ * "starting", "stopping" and "processing" are only left by the code that entered them, which
+ * awaits the offscreen document. If Chrome stopped the service worker during that wait, the new
+ * instance would find the state busy forever: the popup's button stays disabled and Record is
+ * refused until the browser restarts. A new instance means the old one is gone, so a busy state
+ * here is always interrupted: resume what can be resumed, and otherwise go back to idle.
  */
 export async function recoverInterruptedTransition(): Promise<void> {
   const state = await readState();
@@ -181,17 +401,22 @@ export async function recoverInterruptedTransition(): Promise<void> {
     await setState(idle(state, { error: "Recording did not start because the extension was restarted. Press Record again." }));
     return;
   }
-  if (state.status !== "stopping") return;
+  if (state.status !== "stopping" && state.status !== "processing") return;
   if (state.pendingDownloads) {
     await finishSessionIfSaved();
     return;
   }
   if (await hasOffscreenDocument()) {
-    // The recorder answers a repeated stop with the same files, so the session is not lost.
-    await saveRecording(state);
+    // "stopping": the recorder answers a repeated stop with the same answer, and does not start
+    // processing twice. "processing": the offscreen document reports when it is done, which
+    // wakes this worker; the alarm covers a document that never does.
+    if (state.status === "stopping") await askRecorderToStop(state);
     return;
   }
-  await setState(idle(state, { error: "The recording was lost: the extension was restarted while saving it." }));
+  await browser.alarms.clear(PROCESSING_ALARM).catch(() => undefined);
+  await setState(
+    idle(state, { error: "The recording was lost: the extension was restarted while processing it.", lastResult: endedNow(state) }),
+  );
 }
 
 /**

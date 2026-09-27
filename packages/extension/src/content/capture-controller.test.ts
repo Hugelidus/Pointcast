@@ -110,7 +110,7 @@ describe("createCaptureController", () => {
   it("never captures its own REC indicator or highlight flash", () => {
     const { win, doc, controller, drafts } = setup(flashElement);
     controller.start();
-    createIndicator(doc).show();
+    createIndicator(doc).render({ kind: "recording" });
     click(win, doc.getElementById("export-btn") as Element, true);
 
     const ui = Array.from(doc.querySelectorAll(`[${UI_ATTRIBUTE}]`));

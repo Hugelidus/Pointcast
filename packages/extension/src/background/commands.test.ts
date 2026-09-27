@@ -1,17 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Message, RecorderStopResult } from "../messages";
+import type { Message, ProcessingResult, RecorderStopResult } from "../messages";
 import type { RecorderState } from "../recorder-state";
 import { formatSessionId } from "../session-id";
 
 /** In-memory stand-ins for the Chrome APIs the service worker uses. */
 const fake = vi.hoisted(() => {
+  const area = (map: Map<string, unknown>) => ({
+    get: async (key: string) => (map.has(key) ? { [key]: map.get(key) } : {}),
+    set: async (items: Record<string, unknown>) => {
+      for (const [key, value] of Object.entries(items)) map.set(key, value);
+    },
+  });
   const storage = new Map<string, unknown>();
+  const local = new Map<string, unknown>();
   const downloads = new Map<number, { id: number; filename: string; state: string }>();
   return {
     storage,
+    local,
+    area,
     downloads,
+    alarms: new Map<string, number>(),
     offscreenOpen: false,
     sendMessage: vi.fn<(message: Message) => Promise<unknown>>(),
+    notify: vi.fn(async (_title: string, _message: string) => undefined),
+    outcomeBadge: vi.fn(async (_ok: boolean) => undefined),
     /** Resolves the pending attachToOpenTabs() call. */
     finishAttaching: undefined as (() => void) | undefined,
     attachToOpenTabs: vi.fn<() => Promise<unknown[]>>(),
@@ -20,16 +32,13 @@ const fake = vi.hoisted(() => {
 
 vi.mock("wxt/browser", () => ({
   browser: {
-    storage: {
-      session: {
-        get: async (key: string) => (fake.storage.has(key) ? { [key]: fake.storage.get(key) } : {}),
-        set: async (items: Record<string, unknown>) => {
-          for (const [key, value] of Object.entries(items)) fake.storage.set(key, value);
-        },
-      },
-    },
+    storage: { session: fake.area(fake.storage), local: fake.area(fake.local) },
     runtime: { getManifest: () => ({ version: "0.1.0" }), getURL: (path: string) => path },
     tabs: { create: vi.fn() },
+    alarms: {
+      create: async (name: string, { when }: { when: number }) => void fake.alarms.set(name, when),
+      clear: async (name: string) => fake.alarms.delete(name),
+    },
     downloads: {
       download: async ({ filename }: { filename: string }) => {
         const id = fake.downloads.size + 1;
@@ -46,7 +55,8 @@ vi.mock("wxt/browser", () => ({
   },
 }));
 vi.mock("../messages", () => ({ sendMessage: (message: Message) => fake.sendMessage(message) }));
-vi.mock("./badge", () => ({ showBadge: async () => undefined }));
+vi.mock("./badge", () => ({ showBadge: async () => undefined, showOutcomeBadge: fake.outcomeBadge }));
+vi.mock("./notify", () => ({ notify: fake.notify }));
 vi.mock("./content-scripts", () => ({ attachToOpenTabs: () => fake.attachToOpenTabs() }));
 vi.mock("./offscreen-document", () => ({
   hasOffscreenDocument: async () => fake.offscreenOpen,
@@ -66,27 +76,49 @@ const BASE_ID = formatSessionId(new Date(T0));
 
 const state = (): RecorderState => fake.storage.get("recorder") as RecorderState;
 
-function recorderStops(extra: Partial<Extract<RecorderStopResult, { ok: true }>> = {}): void {
+function recorderStops(durationMs = 12_000): void {
   fake.sendMessage.mockImplementation(async (message) => {
     if (message.type !== "recorder-stop") return undefined;
-    return {
-      ok: true,
-      sessionId: message.sessionId,
-      audioUrl: "blob:audio",
-      audioFileName: "audio.wav",
-      sessionUrl: "blob:session",
-      durationMs: 1000,
-      eventCount: 2,
-      ...extra,
-    } satisfies RecorderStopResult;
+    return { ok: true, sessionId: message.sessionId, durationMs, eventCount: 2 } satisfies RecorderStopResult;
   });
 }
 
+function stopMessage() {
+  const message = fake.sendMessage.mock.calls.map(([m]) => m).find((m) => m.type === "recorder-stop");
+  if (message?.type !== "recorder-stop") throw new Error("no recorder-stop was sent");
+  return message;
+}
+
+/** Records, then stops: the state is "processing" afterwards. */
+async function stopped(): Promise<void> {
+  fake.storage.set("recorder", { status: "recording", t0: T0 });
+  fake.offscreenOpen = true;
+  recorderStops();
+  expect(await commands.stopRecording()).toEqual({ ok: true });
+}
+
+const DONE: ProcessingResult = {
+  files: [
+    { url: "blob:md", fileName: "session.md" },
+    { url: "blob:words", fileName: "words.json" },
+    { url: "blob:session", fileName: "session.json" },
+  ],
+  markdown: "This *[00:04 · th «Quantity» · e1]* …",
+  copied: true,
+  language: "es",
+  audioMs: 12_000,
+  timings: { loadMs: 1_500, transcribeMs: 3_000 },
+};
+
 beforeEach(() => {
   fake.storage.clear();
+  fake.local.clear();
   fake.downloads.clear();
+  fake.alarms.clear();
   fake.offscreenOpen = false;
   fake.sendMessage.mockReset();
+  fake.notify.mockClear();
+  fake.outcomeBadge.mockClear();
   fake.attachToOpenTabs.mockReset();
   fake.attachToOpenTabs.mockResolvedValue([]);
   vi.mocked(browser.tabs.create).mockClear();
@@ -96,35 +128,42 @@ afterEach(() => {
 });
 
 describe("stopRecording", () => {
-  it("saves both files under the timestamp id and returns to idle", async () => {
-    fake.storage.set("recorder", { status: "recording", t0: T0 });
-    fake.offscreenOpen = true;
-    recorderStops();
+  it("goes to processing once the recorder has decoded the audio, with the popup's settings", async () => {
+    fake.local.set("settings", { language: "es", keepAudio: true, notify: true });
+    await stopped();
 
-    expect(await commands.stopRecording()).toEqual({ ok: true });
-    expect(state()).toEqual({ status: "idle", lastSessionId: BASE_ID });
-    expect(fake.offscreenOpen).toBe(false);
+    expect(stopMessage()).toMatchObject({
+      sessionId: BASE_ID,
+      options: { language: "es", keepAudio: true, deadline: expect.any(Number) },
+    });
+    expect(state()).toMatchObject({
+      status: "processing",
+      sessionId: BASE_ID,
+      // First run: the model download is shown in MB rather than as a time.
+      processing: { audioMs: 12_000, stage: "downloading-model", firstRun: true },
+    });
+    expect(fake.storage.get("eventCount")).toBe(2);
+    // The safety net for an offscreen document that never reports back.
+    expect(fake.alarms.get(commands.PROCESSING_ALARM)).toBeGreaterThan(stopMessage().options.deadline);
+    expect(fake.offscreenOpen).toBe(true);
+  });
+
+  it("detects the language by default, with the last session's language as the fallback", async () => {
+    fake.local.set("processingStats", { speed: { loadMs: 1000, msPerAudioSecond: 200 }, modelReady: true, lastLanguage: "en" });
+    await stopped();
+
+    expect(stopMessage().options).toEqual({ fallbackLanguage: "en", keepAudio: false, deadline: expect.any(Number) });
+    // The estimate comes from this device's speed: 1 s fixed + 1 s load + 0.5 s + 200 ms × 12 s.
+    const { processing } = state();
+    expect(processing?.stage).toBe("transcribing");
+    expect((processing?.estimatedEnd ?? 0) - (processing?.startedAt ?? 0)).toBe(1_000 + 1_000 + 500 + 2_400);
   });
 
   it("picks a new folder when a session in the same second already used the id", async () => {
     fake.downloads.set(99, { id: 99, filename: `C:\\Users\\me\\Downloads\\pointcast\\${BASE_ID}\\audio.wav`, state: "complete" });
-    fake.storage.set("recorder", { status: "recording", t0: T0 });
-    recorderStops();
-
-    await commands.stopRecording();
-    const stop = fake.sendMessage.mock.calls.map(([message]) => message).find((message) => message.type === "recorder-stop");
-    expect(stop).toMatchObject({ sessionId: `${BASE_ID}-2` });
-    expect(state().lastSessionId).toBe(`${BASE_ID}-2`);
-    expect([...fake.downloads.values()].map((item) => item.filename).filter((name) => name.includes(`${BASE_ID}-2`))).toHaveLength(2);
-  });
-
-  it("keeps the recorder's warning for the popup", async () => {
-    fake.storage.set("recorder", { status: "recording", t0: T0 });
-    recorderStops({ audioFileName: "audio.webm", warning: "Audio kept as audio.webm." });
-
-    await commands.stopRecording();
-    expect(state()).toEqual({ status: "idle", lastSessionId: BASE_ID, warning: "Audio kept as audio.webm." });
-    expect([...fake.downloads.values()].some((item) => item.filename.endsWith("audio.webm"))).toBe(true);
+    await stopped();
+    expect(stopMessage().sessionId).toBe(`${BASE_ID}-2`);
+    expect(state().sessionId).toBe(`${BASE_ID}-2`);
   });
 
   it("does not stay in 'stopping' when the recorder never answers", async () => {
@@ -136,8 +175,137 @@ describe("stopRecording", () => {
     const result = commands.stopRecording();
     await vi.advanceTimersByTimeAsync(commands.STOP_TIMEOUT_MS);
     expect(await result).toEqual({ ok: false, error: "The recorder did not finish saving in time." });
-    expect(state().status).toBe("idle");
+    expect(state()).toMatchObject({ status: "idle", error: "The recorder did not finish saving in time." });
     expect(fake.offscreenOpen).toBe(false);
+    expect(fake.alarms.size).toBe(0);
+    expect(fake.outcomeBadge).toHaveBeenCalledWith(false);
+  });
+});
+
+describe("recordProcessingProgress", () => {
+  it("shows the first model download in MB, then estimates the time left once it is loaded", async () => {
+    await stopped();
+    await commands.recordProcessingProgress(BASE_ID, { stage: "loading-model", model: "m", loadedBytes: 50e6, totalBytes: 291e6 });
+    expect(state().processing).toMatchObject({ stage: "downloading-model", loadedBytes: 50e6, totalBytes: 291e6 });
+
+    const before = Date.now();
+    await commands.recordProcessingProgress(BASE_ID, { stage: "model-ready", model: "m" });
+    const { processing } = state();
+    expect(processing?.stage).toBe("transcribing");
+    // Default speed (300 ms per audio second) for 12 s, plus half the fixed time.
+    expect(processing?.estimatedEnd).toBeGreaterThanOrEqual(before + 500 + 3_600);
+  });
+
+  it("ignores reports for another session", async () => {
+    await stopped();
+    const before = state();
+    await commands.recordProcessingProgress("other", { stage: "model-ready", model: "m" });
+    expect(state()).toEqual(before);
+  });
+});
+
+describe("finishProcessing", () => {
+  it("saves every file, keeps the Markdown for Copy again, learns the speed, and says it is done", async () => {
+    await stopped();
+    expect(await commands.finishProcessing(BASE_ID, DONE)).toEqual({ ok: true });
+
+    expect([...fake.downloads.values()].map((d) => d.filename)).toEqual(
+      ["session.md", "words.json", "session.json"].map((f) => `C:\\Users\\me\\Downloads\\pointcast\\${BASE_ID}\\${f}`),
+    );
+    expect(state()).toMatchObject({
+      status: "idle",
+      lastSessionId: BASE_ID,
+      lastResult: { sessionId: BASE_ID, copied: true, downloadId: 1, audioMs: 12_000 },
+    });
+    expect(state().error).toBeUndefined();
+    expect(fake.storage.get("lastMarkdown")).toBe(DONE.markdown);
+    // First run: the load time included the download, so only the transcription speed is learned.
+    expect(fake.local.get("processingStats")).toEqual({
+      speed: { loadMs: 2_000, msPerAudioSecond: 275 },
+      modelReady: true,
+      lastLanguage: "es",
+    });
+    expect(fake.offscreenOpen).toBe(false);
+    expect(fake.alarms.size).toBe(0);
+    expect(fake.outcomeBadge).toHaveBeenCalledWith(true);
+    expect(fake.notify).toHaveBeenCalledWith("pointcast", expect.stringMatching(/^Copied — paste it into your agent\. Saved to/));
+  });
+
+  it("keeps a transcription error with the saved session, and notifies it", async () => {
+    await stopped();
+    await commands.finishProcessing(BASE_ID, {
+      files: [
+        { url: "blob:session", fileName: "session.json" },
+        { url: "blob:audio", fileName: "audio.wav" },
+      ],
+      copied: false,
+      audioMs: 12_000,
+      error: "Could not transcribe: offline.",
+    });
+    expect(state()).toMatchObject({ status: "idle", lastSessionId: BASE_ID, error: "Could not transcribe: offline." });
+    expect(fake.storage.has("lastMarkdown")).toBe(false);
+    expect(fake.outcomeBadge).toHaveBeenCalledWith(false);
+    expect(fake.notify).toHaveBeenCalledWith("pointcast: could not transcribe", "Could not transcribe: offline.");
+  });
+
+  it("ends in an error when nothing could be saved", async () => {
+    await stopped();
+    await commands.finishProcessing(BASE_ID, { files: [], copied: false, audioMs: 0, error: "Processing failed unexpectedly: bug" });
+    expect(state()).toMatchObject({ status: "idle", error: "Processing failed unexpectedly: bug" });
+    expect(state().lastSessionId).toBeUndefined();
+    expect(fake.offscreenOpen).toBe(false);
+  });
+
+  it("is idempotent: a repeated or stale report saves nothing twice", async () => {
+    await stopped();
+    await commands.finishProcessing(BASE_ID, DONE);
+    await commands.finishProcessing(BASE_ID, DONE);
+    await commands.finishProcessing("another-session", DONE);
+    expect(fake.downloads.size).toBe(3);
+  });
+
+  it("does not notify when the user turned notifications off", async () => {
+    fake.local.set("settings", { language: "auto", keepAudio: false, notify: false });
+    await stopped();
+    await commands.finishProcessing(BASE_ID, DONE);
+    expect(fake.notify).not.toHaveBeenCalled();
+    expect(fake.outcomeBadge).toHaveBeenCalledWith(true);
+  });
+
+  it("keeps processing while downloads run, and finishes when they complete", async () => {
+    await stopped();
+    const download = browser.downloads.download;
+    browser.downloads.download = async (options) => {
+      const id = await download(options);
+      const item = fake.downloads.get(id);
+      if (item) item.state = "in_progress";
+      return id;
+    };
+    try {
+      await commands.finishProcessing(BASE_ID, DONE);
+    } finally {
+      browser.downloads.download = download;
+    }
+    expect(state()).toMatchObject({ status: "processing", processing: { stage: "saving" } });
+    for (const item of fake.downloads.values()) item.state = "complete";
+    await commands.finishSessionIfSaved();
+    expect(state().status).toBe("idle");
+  });
+});
+
+describe("abandonOverdueProcessing (the timeout alarm)", () => {
+  it("ends a processing nobody finished, and frees the offscreen document", async () => {
+    await stopped();
+    await commands.abandonOverdueProcessing();
+    expect(state()).toMatchObject({ status: "idle", error: expect.stringMatching(/stopped responding/) });
+    expect(fake.offscreenOpen).toBe(false);
+    expect(fake.notify).toHaveBeenCalled();
+  });
+
+  it("leaves a finished session alone", async () => {
+    fake.storage.set("recorder", { status: "idle", lastSessionId: BASE_ID });
+    await commands.abandonOverdueProcessing();
+    expect(state()).toEqual({ status: "idle", lastSessionId: BASE_ID });
   });
 });
 
@@ -187,6 +355,11 @@ describe("startRecording", () => {
     expect(fake.storage.get("eventCount")).toBe(0);
     expect(fake.storage.get("lastEvent")).toBeNull();
   });
+
+  it("is refused while the previous session is processed", async () => {
+    await stopped();
+    expect(await commands.startRecording()).toEqual({ ok: false, error: "Cannot start while processing." });
+  });
 });
 
 describe("recordEventCount", () => {
@@ -213,7 +386,7 @@ describe("toggleRecording (keyboard shortcut)", () => {
 
     recorderStops();
     expect(await commands.toggleRecording()).toEqual({ ok: true });
-    expect(state()).toEqual({ status: "idle", lastSessionId: BASE_ID });
+    expect(state().status).toBe("processing");
     expect(fake.sendMessage.mock.calls.map(([message]) => message.type)).toEqual(["recorder-start", "recorder-stop"]);
   });
 
@@ -225,8 +398,13 @@ describe("toggleRecording (keyboard shortcut)", () => {
     expect(state()).toEqual({ status: "idle", error: "Permission denied" });
   });
 
-  it("changes nothing while starting or saving", async () => {
-    for (const busy of [{ status: "starting" }, { status: "stopping", t0: T0, sessionId: BASE_ID }] as RecorderState[]) {
+  it("changes nothing while starting, stopping or processing", async () => {
+    const busyStates = [
+      { status: "starting" },
+      { status: "stopping", t0: T0, sessionId: BASE_ID },
+      { status: "processing", t0: T0, sessionId: BASE_ID },
+    ] as RecorderState[];
+    for (const busy of busyStates) {
       fake.storage.set("recorder", busy);
       expect(await commands.toggleRecording()).toEqual({ ok: false, error: `Cannot start while ${busy.status}.` });
       expect(state()).toEqual(busy);
@@ -236,6 +414,8 @@ describe("toggleRecording (keyboard shortcut)", () => {
 });
 
 describe("recoverInterruptedTransition (service worker restarted mid-transition)", () => {
+  const processing = { startedAt: T0 + 12_000, audioMs: 12_000, estimatedEnd: T0 + 20_000, deadline: T0 + 900_000, firstRun: false };
+
   it("turns a stale 'starting' into idle, closes the offscreen document, and allows Record again", async () => {
     fake.storage.set("recorder", { status: "starting" });
     fake.offscreenOpen = true;
@@ -248,30 +428,53 @@ describe("recoverInterruptedTransition (service worker restarted mid-transition)
     expect(await commands.startRecording()).toEqual({ ok: true });
   });
 
-  it("resumes a stop whose answer was lost, with the stored session id", async () => {
-    fake.storage.set("recorder", { status: "stopping", t0: T0, sessionId: `${BASE_ID}-3` });
+  it("resumes a stop whose answer was lost, with the stored session id and deadline", async () => {
+    fake.storage.set("recorder", {
+      status: "stopping",
+      t0: T0,
+      sessionId: `${BASE_ID}-3`,
+      processing: { ...processing, stage: "stopping" },
+    });
     fake.offscreenOpen = true;
     recorderStops();
 
     await commands.recoverInterruptedTransition();
-    expect(fake.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "recorder-stop", sessionId: `${BASE_ID}-3` }));
-    expect(state()).toEqual({ status: "idle", lastSessionId: `${BASE_ID}-3` });
+    expect(stopMessage()).toMatchObject({ sessionId: `${BASE_ID}-3`, options: { deadline: processing.deadline } });
+    expect(state()).toMatchObject({ status: "processing", sessionId: `${BASE_ID}-3` });
   });
 
-  it("gives up with an error when the recorder is gone", async () => {
-    fake.storage.set("recorder", { status: "stopping", t0: T0, sessionId: BASE_ID });
+  it("keeps waiting for a processing offscreen document, which reports when it is done", async () => {
+    const busy = { status: "processing", t0: T0, sessionId: BASE_ID, processing: { ...processing, stage: "transcribing" } };
+    fake.storage.set("recorder", busy);
+    fake.offscreenOpen = true;
 
     await commands.recoverInterruptedTransition();
-    expect(state()).toMatchObject({ status: "idle", error: expect.stringMatching(/lost/) });
+    expect(state()).toEqual(busy);
+    expect(fake.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("gives up with an error when the offscreen document is gone", async () => {
+    for (const status of ["stopping", "processing"] as const) {
+      fake.storage.set("recorder", { status, t0: T0, sessionId: BASE_ID, processing: { ...processing, stage: "transcribing" } });
+      await commands.recoverInterruptedTransition();
+      expect(state()).toMatchObject({ status: "idle", error: expect.stringMatching(/lost/) });
+    }
   });
 
   it("finishes a session whose downloads completed while the worker was stopped", async () => {
     fake.downloads.set(1, { id: 1, filename: "a", state: "complete" });
     fake.downloads.set(2, { id: 2, filename: "b", state: "complete" });
-    fake.storage.set("recorder", { status: "stopping", t0: T0, sessionId: BASE_ID, pendingDownloads: [1, 2] });
+    fake.storage.set("recorder", {
+      status: "processing",
+      t0: T0,
+      sessionId: BASE_ID,
+      pendingDownloads: [1, 2],
+      processing: { ...processing, stage: "saving" },
+      pendingResult: { sessionId: BASE_ID, copied: true, downloadId: 1, audioMs: 12_000 },
+    });
 
     await commands.recoverInterruptedTransition();
-    expect(state()).toEqual({ status: "idle", lastSessionId: BASE_ID });
+    expect(state()).toMatchObject({ status: "idle", lastSessionId: BASE_ID, lastResult: { copied: true, downloadId: 1 } });
   });
 
   it("leaves idle and recording states alone", async () => {

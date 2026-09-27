@@ -2,12 +2,16 @@ import type { BrowserContext, CDPSession, Page } from "@playwright/test";
 import { expect, test } from "./support/fixtures";
 import { PORT_A } from "./support/paths";
 import {
+  PROCESSING_TIMEOUT_MS,
   readRecorder,
   readSavedSession,
+  savedWav,
   sendDraftFromContentScript,
+  setSettings,
   startFromPopup,
   stopFromPopup,
   SYNTHETIC_ELEMENT,
+  waitForStatus,
 } from "./support/recorder";
 
 type RunningStatus = "stopped" | "starting" | "running" | "stopping";
@@ -56,6 +60,7 @@ test("recording state survives the service worker being stopped", async ({
 }) => {
   const app = await context.newPage();
   await app.goto(`http://127.0.0.1:${PORT_A}/index.html`);
+  await setSettings(popup, { keepAudio: true });
   const t0 = await startFromPopup(popup);
   expect(await popup.evaluate(() => chrome.action.getBadgeText({}))).toBe("REC");
 
@@ -86,10 +91,36 @@ test("recording state survives the service worker being stopped", async ({
   await worker.stop();
   await app.waitForTimeout(300);
   const { stoppedAt, sessionId } = await stopFromPopup(popup);
-  expect(await popup.evaluate(() => chrome.action.getBadgeText({}))).toBe("");
+  // "✓" for a moment once the Markdown is ready, then a clean icon.
+  expect(await popup.evaluate(() => chrome.action.getBadgeText({}))).toBe("✓");
+  await expect.poll(() => popup.evaluate(() => chrome.action.getBadgeText({})), { timeout: 10_000 }).toBe("");
 
-  const { session, wav } = await readSavedSession(popup, downloadsDir, sessionId);
+  const saved = await readSavedSession(popup, downloadsDir, sessionId);
+  const { session } = saved;
   expect(session.t0).toBe(t0);
   expect(session.events[0]?.tStart).toBe(atStart - t0);
-  expect(Math.abs(wav.durationMs - (stoppedAt - t0))).toBeLessThan(500);
+  expect(Math.abs(savedWav(saved).durationMs - (stoppedAt - t0))).toBeLessThan(500);
+});
+
+test("processing finishes when the service worker is stopped in the middle of it", async ({
+  context,
+  extensionId,
+  extensionPage: popup,
+  downloadsDir,
+}) => {
+  await startFromPopup(popup);
+  await popup.waitForTimeout(3_000);
+  const worker = await ServiceWorkerControl.attach(context, popup, extensionId);
+  await popup.locator("#toggle").click();
+  await waitForStatus(popup, "processing");
+
+  // The offscreen document keeps transcribing; its reports wake a new worker, which finds the
+  // state in storage and saves the files (D6: nothing lives in service worker memory).
+  await worker.stop();
+  expect((await readRecorder(popup)).state.status).toBe("processing");
+  const state = await waitForStatus(popup, "idle", PROCESSING_TIMEOUT_MS);
+  expect(state.error).toBeUndefined();
+  expect(state.lastResult?.copied).toBe(true);
+  const saved = await readSavedSession(popup, downloadsDir, state.lastSessionId as string);
+  expect(saved.markdown).toContain("# pointcast session");
 });

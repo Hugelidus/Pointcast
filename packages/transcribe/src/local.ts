@@ -17,7 +17,7 @@ import type { TranscribeOptions, TranscriptionEngine, TranscriptionProgressListe
  * here, so this file never has to know where it runs. Every field is optional: the defaults are
  * the CLI's.
  *
- * `threads`, `wasmPaths`, `remoteHost` and `remotePathTemplate` set transformers.js' global
+ * `threads`, `wasmPaths`, `remoteHost`, `remotePathTemplate` and `fetch` set transformers.js' global
  * `env`, so they apply to every engine in the same process or worker. One engine per process is
  * the normal case for both callers.
  */
@@ -44,6 +44,11 @@ export interface LocalEngineOptions {
   remoteHost?: string;
   /** Appended to `remoteHost`; the library fills in {model} and {revision}. */
   remotePathTemplate?: string;
+  /**
+   * The fetch the library downloads model files with. Default: the global fetch. The extension
+   * passes one that waits and retries when Hugging Face answers 429 (rate limited).
+   */
+  fetch?: (input: string | URL, init?: RequestInit) => Promise<Response>;
   /** Seconds per chunk for audio longer than this; 0 disables chunking. Default 30. */
   chunkLengthS?: number;
   /** Overlap between consecutive chunks in seconds. Default chunkLengthS / 6 (the library's own). */
@@ -116,7 +121,7 @@ export class LocalTranscriptionEngine implements TranscriptionEngine {
   }
 
   private async loadPipeline(): Promise<AutomaticSpeechRecognitionPipeline> {
-    const { threads, wasmPaths, remoteHost, remotePathTemplate, onProgress } = this.options;
+    const { threads, wasmPaths, remoteHost, remotePathTemplate, fetch, onProgress } = this.options;
     const wasm = env.backends.onnx.wasm;
     // `wasm` is a readonly reference that exists once the onnx backend module loads; only its
     // fields can be assigned. numThreads is the WASM backend's (browser) thread knob; in Node
@@ -125,6 +130,7 @@ export class LocalTranscriptionEngine implements TranscriptionEngine {
     if (wasm && wasmPaths) wasm.wasmPaths = wasmPaths;
     if (remoteHost) env.remoteHost = remoteHost;
     if (remotePathTemplate) env.remotePathTemplate = remotePathTemplate;
+    if (fetch) env.fetch = fetch;
 
     onProgress?.({ stage: "loading-model", model: this.modelId, loadedBytes: 0, totalBytes: 0 });
     const asr = await pipeline("automatic-speech-recognition", this.modelId, {

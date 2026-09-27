@@ -65,6 +65,17 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
 
+      # The e2e suite serves Whisper to the extension from transformers.js' node_modules cache
+      # (playwright.config.ts): download it once per lockfile instead of on every run.
+      - name: Cache the Whisper model
+        uses: actions/cache@v4
+        with:
+          path: node_modules/.pnpm/@huggingface+transformers@*/node_modules/@huggingface/transformers/.cache
+          key: whisper-base-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Download the Whisper model
+        run: node scripts/download-model.mjs
+
       - name: Run e2e tests
         run: pnpm e2e
 

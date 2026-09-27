@@ -6,7 +6,7 @@ import { measureDelay } from "./support/audio-sync";
 import { expect, test } from "./support/fixtures";
 import { readSpokenWords, startsOf } from "./support/ground-truth";
 import { FIXTURE_WAV, PORT_A, REPO_ROOT } from "./support/paths";
-import { readSavedSession, startFromPopup, stopFromPopup } from "./support/recorder";
+import { readSavedSession, setSettings, startFromPopup, stopFromPopup } from "./support/recorder";
 import {
   altClickAt,
   CANARY,
@@ -120,6 +120,8 @@ async function record(
   if (esto1 === undefined || esto2 === undefined) throw new Error("es-short must say \"esto\" twice");
 
   await app.goto(`${APP}/index.html`);
+  // reportOffsets() reads audio.wav, which is only saved when the audio is kept.
+  await setSettings(popup, { keepAudio: true });
   const t0 = await startFromPopup(popup);
   await app.bringToFront();
   await expect(app.locator(INDICATOR)).toBeVisible();
@@ -317,10 +319,13 @@ function assertUiNeverCaptured(events: CapturedEvent[]): void {
   expect(json).not.toContain("REC");
 }
 
-/** Reads every file of the session folder as bytes: nothing forbidden may appear anywhere. */
+/**
+ * Reads every file of the session folder as bytes, the transcript and the Markdown included:
+ * nothing forbidden may appear anywhere.
+ */
 function assertPrivacy(folder: string): void {
   const files = readdirSync(folder);
-  expect(files.sort()).toEqual(["audio.wav", "session.json"]);
+  expect(files.sort()).toEqual(["audio.wav", "session.json", "session.md", "words.json"]);
   for (const file of files) {
     const bytes = readFileSync(path.join(folder, file));
     for (const secret of FORBIDDEN) {

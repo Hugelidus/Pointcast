@@ -11,6 +11,7 @@ const fake = vi.hoisted(() => {
     command: [] as ((command: string) => void)[],
     installed: [] as (() => void)[],
     downloads: [] as ((delta: object) => void)[],
+    alarms: [] as ((alarm: { name: string }) => void)[],
   };
   return {
     listeners,
@@ -27,6 +28,7 @@ vi.mock("wxt/browser", () => ({
     runtime: { onInstalled: { addListener: (l: () => void) => fake.listeners.installed.push(l) } },
     downloads: { onChanged: { addListener: (l: (delta: object) => void) => fake.listeners.downloads.push(l) } },
     commands: { onCommand: { addListener: (l: (command: string) => void) => fake.listeners.command.push(l) } },
+    alarms: { onAlarm: { addListener: (l: (alarm: { name: string }) => void) => fake.listeners.alarms.push(l) } },
   },
 }));
 vi.mock("../messages", () => ({ listenFor: fake.listenFor }));
@@ -36,6 +38,10 @@ vi.mock("./commands", () => ({
   recoverInterruptedTransition: () => new Promise<void>((resolve) => (fake.finishRecovery = resolve)),
   toggleRecording: fake.toggleRecording,
   finishSessionIfSaved: async () => undefined,
+  finishProcessing: async () => ({ ok: true }),
+  recordProcessingProgress: async () => undefined,
+  abandonOverdueProcessing: async () => undefined,
+  PROCESSING_ALARM: "pointcast-processing-timeout",
   recordEventCount: async () => undefined,
   startRecording: async () => ({ ok: true }),
   stopRecording: async () => ({ ok: true }),
@@ -51,6 +57,7 @@ describe("service worker startup", () => {
     expect(fake.listeners.command).toHaveLength(1);
     expect(fake.listeners.installed).toHaveLength(1);
     expect(fake.listeners.downloads).toHaveLength(1);
+    expect(fake.listeners.alarms).toHaveLength(1);
 
     // The worker was woken by the shortcut while an interrupted transition is being repaired:
     // the toggle waits for the repair, as popup commands do.

@@ -19,9 +19,29 @@
     <p id="last-event" class="last-event" role="status" hidden></p>
     <p id="tab-status" class="tab-status" data-tone="muted" role="status">Checking this tab…</p>
     <button id="toggle" type="button" class="record">Record</button>
+    <section id="progress" class="progress" hidden>
+      <p id="progress-text" class="progress-text" role="status"></p>
+      <div class="bar"><div id="progress-fill" class="fill"></div></div>
+      <p id="progress-detail" class="hint"></p>
+    </section>
     <p id="message" class="message" role="status" hidden></p>
-    <p class="hint">Only Alt+click and text selection are recorded; plain clicks are not.</p>
+    <div id="result" class="result" hidden>
+      <p id="result-timing" class="hint" hidden></p>
+      <div class="actions">
+        <button id="copy-again" type="button" class="secondary">Copy again</button>
+        <button id="show-folder" type="button" class="secondary">Show in folder</button>
+      </div>
+    </div>
+    <p class="hint">Only Alt+click and text selection are recorded; plain clicks are not. Stop copies the Markdown for your agent.</p>
     <p id="shortcut" class="hint" hidden></p>
+    <details class="settings">
+      <summary>Settings</summary>
+      <label>Language
+        <select id="language"></select>
+      </label>
+      <label class="check"><input id="keep-audio" type="checkbox"> Keep audio (saves audio.wav)</label>
+      <label class="check"><input id="notify" type="checkbox"> Notify when done</label>
+    </details>
   </main>
   <script type="module" src="./main.ts"></script>
 </body>

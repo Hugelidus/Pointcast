@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
-import type { CapturedEventDraft, SessionFile } from "../../packages/core/src/schema";
+import { existsSync } from "node:fs";
+import type { CapturedEventDraft, SessionFile, WordsFile } from "../../packages/core/src/schema";
+import type { E2eRecord } from "../../packages/extension/src/e2e-record";
 import type { CaptureEventResult, OffscreenMessage } from "../../packages/extension/src/messages";
+import type { Settings } from "../../packages/extension/src/processing/settings";
 import type { RecorderState, RecorderStatus } from "../../packages/extension/src/recorder-state";
 import { assertSessionFile } from "./session-schema";
 import { readWav, type WavInfo } from "./wav-file";
@@ -19,10 +22,28 @@ export async function readRecorder(
   };
 }
 
-export async function waitForStatus(extensionPage: Page, status: RecorderStatus): Promise<RecorderState> {
-  await expect.poll(async () => (await readRecorder(extensionPage)).state.status, { timeout: 15_000 }).toBe(status);
+export async function waitForStatus(extensionPage: Page, status: RecorderStatus, timeout = 15_000): Promise<RecorderState> {
+  await expect.poll(async () => (await readRecorder(extensionPage)).state.status, { timeout }).toBe(status);
   return (await readRecorder(extensionPage)).state;
 }
+
+/** Changes the popup's settings (chrome.storage.local), e.g. to keep audio.wav for a test that reads it. */
+export async function setSettings(extensionPage: Page, settings: Partial<Settings>): Promise<void> {
+  const full: Settings = { language: "auto", keepAudio: false, notify: true, ...settings };
+  await extensionPage.evaluate((value) => chrome.storage.local.set({ settings: value }), full);
+}
+
+/** What the e2e build recorded instead of touching the clipboard, notifications or a file manager. */
+export async function readE2eRecords(extensionPage: Page): Promise<E2eRecord[]> {
+  const stored = await extensionPage.evaluate(() => chrome.storage.session.get("e2eRecords"));
+  return (stored["e2eRecords"] as E2eRecord[] | undefined) ?? [];
+}
+
+/**
+ * Stop -> Markdown: transcription, fusion and saving take seconds, plus the model load in a fresh
+ * profile. Generous, because the machine may be busy with other work.
+ */
+export const PROCESSING_TIMEOUT_MS = 90_000;
 
 /** Presses the popup button (extensionPage is popup.html) and waits until recording. Returns t0. */
 export async function startFromPopup(popup: Page): Promise<number> {
@@ -35,25 +56,31 @@ export async function startFromPopup(popup: Page): Promise<number> {
   return state.t0;
 }
 
-/** Presses Stop and waits until both files are saved. Returns the wall-clock stop time and session id. */
-export async function stopFromPopup(popup: Page): Promise<{ stoppedAt: number; sessionId: string }> {
+/**
+ * Presses Stop and waits until the session is processed and saved. Returns the wall-clock stop
+ * time, the session id and the final state (lastResult says whether the Markdown was copied).
+ */
+export async function stopFromPopup(popup: Page): Promise<{ stoppedAt: number; sessionId: string; state: RecorderState }> {
   // A background tab gets no animation frames, and Playwright's click waits for frames to
   // check the button is stable: the click would land seconds after `stoppedAt`.
   await popup.bringToFront();
   await expect(popup.locator("#toggle")).toHaveText("Stop");
   const stoppedAt = Date.now();
   await popup.locator("#toggle").click();
-  const state = await waitForStatus(popup, "idle");
+  const state = await waitForStatus(popup, "idle", PROCESSING_TIMEOUT_MS);
   expect(state.error).toBeUndefined();
   if (!state.lastSessionId) throw new Error("stopped without a saved session");
-  await expect(popup.locator("#message")).toHaveText(`Saved to Downloads/pointcast/${state.lastSessionId}/`);
-  return { stoppedAt, sessionId: state.lastSessionId };
+  await expect(popup.locator("#message")).toContainText(`Saved to Downloads/pointcast/${state.lastSessionId}/`);
+  return { stoppedAt, sessionId: state.lastSessionId, state };
 }
 
 export interface SavedSession {
   folder: string;
   session: SessionFile;
-  wav: WavInfo;
+  /** Present only when the audio was kept (setSettings keepAudio, or a language fallback). */
+  wav?: WavInfo;
+  words: WordsFile;
+  markdown: string;
 }
 
 /**
@@ -71,7 +98,18 @@ export async function readSavedSession(extensionPage: Page, downloadsDir: string
   };
   const session: unknown = JSON.parse(readFileSync(fileFor("session.json"), "utf8"));
   assertSessionFile(session);
-  return { folder, session, wav: readWav(readFileSync(fileFor("audio.wav"))) };
+  const words = JSON.parse(readFileSync(fileFor("words.json"), "utf8")) as WordsFile;
+  const markdown = readFileSync(fileFor("session.md"), "utf8");
+  // The audio is described in session.json exactly when it was saved (v2).
+  expect(existsSync(path.join(folder, "audio.wav"))).toBe(session.audio !== undefined);
+  const wav = session.audio ? readWav(readFileSync(fileFor("audio.wav"))) : undefined;
+  return { folder, session, words, markdown, ...(wav ? { wav } : {}) };
+}
+
+/** The saved audio, for tests that turned "Keep audio" on. */
+export function savedWav(saved: SavedSession): WavInfo {
+  if (!saved.wav) throw new Error("audio.wav was not saved: turn keepAudio on with setSettings()");
+  return saved.wav;
 }
 
 /**

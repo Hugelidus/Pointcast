@@ -17,11 +17,14 @@ export function assertSessionFile(value: unknown): asserts value is SessionFile 
   equal(new Date(startedAt).getTime(), t0, "startedAt (must be t0 as ISO 8601)");
   integer(s["durationMs"], "durationMs", 0);
 
-  const audio = object(s["audio"], "audio");
-  equal(audio["file"], "audio.wav", "audio.file");
-  equal(audio["format"], "wav", "audio.format");
-  equal(audio["sampleRate"], 16000, "audio.sampleRate");
-  equal(audio["channels"], 1, "audio.channels");
+  // v2: present only when the audio was saved.
+  if (s["audio"] !== undefined) {
+    const audio = object(s["audio"], "audio");
+    equal(audio["file"], "audio.wav", "audio.file");
+    equal(audio["format"], "wav", "audio.format");
+    equal(audio["sampleRate"], 16000, "audio.sampleRate");
+    equal(audio["channels"], 1, "audio.channels");
+  }
 
   const recorder = object(s["recorder"], "recorder");
   string(recorder["extensionVersion"], "recorder.extensionVersion");

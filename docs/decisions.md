@@ -39,7 +39,7 @@ Existing tools either capture DOM elements one at a time without narration (MCP 
 | Package | Responsibility | Depends on |
 |---|---|---|
 | `packages/core` | Session schema types, deictic lists, fusion, Markdown rendering. **Pure**: data in, data out, no I/O. | nothing |
-| `packages/extension` | Chrome MV3 extension (WXT). Captures audio and events faithfully; no interpretation. | core (types) |
+| `packages/extension` | Chrome MV3 extension (WXT). Captures audio and events faithfully; on Stop, transcribes, fuses and renders in the browser (D6 note 2026-09-27). | core, transcribe |
 | `packages/cli` | Node CLI published as `pointcast`. Transcribes audio, runs core, writes the `.md`. | core |
 | `packages/transcribe` | Local Whisper engine (transformers.js), language detection, re-emitted-word cleanup. Runs unchanged in Node and in a browser worker: no `node:` imports, runtime settings come in as options. | core (types) |
 | `playground/` | Static pages imitating real-app patterns; the manual test bench. | nothing |
@@ -182,6 +182,19 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 - **The popup shows the active tab's status**: captured, not a local dev host (remote site, `file://`), or could not attach (with the reason). While recording, "not captured" is shown as an error, so a silent 0-event recording cannot go unnoticed.
 - Verified by `e2e/extension-reload.spec.ts`, which fails without this change, and `e2e/tab-status.spec.ts`.
 
+*Note 2026-09-27 (Stop → Markdown inside the extension).* With D1's and D2's notes of the same day, Stop now ends with the Markdown on the clipboard. How the MV3 runtime does it:
+- **A fifth state, `processing`.** `idle → starting → recording → stopping → processing → idle`. `stopping` lasts until the recorder has stopped the microphone and decoded the audio (it answers the service worker then, well within one event's lifetime); `processing` covers transcription, fusion, rendering, the clipboard and the downloads. It follows the rules above:
+  - **state in `storage.session`**: the stage and a time estimate live in the recorder state (`processing`), so the popup and every tab can draw them; the service worker keeps nothing in variables;
+  - **repair after a restart**: a new service worker that finds `processing` waits if the offscreen document is alive (its report wakes the worker; `e2e/service-worker.spec.ts` stops the worker mid-processing and the session still completes), and goes back to idle with an error if the document is gone. A found `stopping` is resumed as before;
+  - **timeouts**: the offscreen document gives up on transcription at a deadline (10 min + 2 × the audio length) and saves the session with its audio; a `chrome.alarms` alarm one minute later ends a state nobody finished (the document crashed). Alarms, not timers: they wake a stopped worker.
+- **One job, one worker.** The offscreen document (reasons `USER_MEDIA`, `WORKERS`, `CLIPBOARD`) decodes the recording to 16 kHz mono and runs `@pointcast/transcribe` in a module worker with `min(8, cores / 2)` WASM threads. The worker is terminated after each job: ONNX Runtime only gives its WASM memory back when the worker goes away.
+- **Serialized handlers.** Processing reports arrive while Stop may still be awaiting the recorder; every handler that writes the state runs through one queue in the service worker (`background/serial.ts`), so read-modify-write cycles never interleave. The queue orders work in this instance; it holds no session state.
+- **MV3 requirements** (spike facts, D1 note): `script-src 'self' 'wasm-unsafe-eval'` for extension pages; COOP `same-origin` + COEP `require-corp` in the manifest, so extension pages are cross-origin isolated and WASM gets threads (the popup and the permission page still work: `e2e/processing.spec.ts`); `unlimitedStorage` for the model in the Cache API. ONNX Runtime's `ort-wasm-simd-threaded.asyncify.{mjs,wasm}` are copied at build time from the onnxruntime-web version that the resolved transformers.js depends on (`wxt.config.ts`) and served from `ort/`: no CDN, no remote code. The model weights (data, not code) come from Hugging Face on first use; a 429 is retried with backoff.
+- **Clipboard** in the offscreen document: a textarea and `document.execCommand("copy")`, Chrome's documented pattern (an offscreen document has no focus, so `navigator.clipboard` is refused). The popup's *Copy again* uses `navigator.clipboard`, since a click gives it focus.
+- **Nothing recorded is lost.** Transcription fails → `session.json` + `audio.wav` are saved and the CLI can finish the job. Language detection unsure → the previous session's language is used (or the best guess), the popup says so, and the audio is kept. Audio is otherwise saved only with *Keep audio*.
+- **The user always sees what happens.** The in-page pill goes REC → *Processing… ~0:25* with a bar → *✓ Copied — paste it into your agent* (or the error) for a few seconds; the badge goes REC (red) → … (amber) → ✓ (green); a notification says when it is done or failed (popup setting). The time is an estimate: audio length × the transcription speed measured on this device in earlier runs (`chrome.storage.local`), plus the cached model load; the bar never shows 100 % before the files are saved. The first run shows the model download in MB instead. In the e2e suite (headless Chromium, i9-12900K, 8 threads), the 11.9 s fixture takes 5.0 s from Stop to saved in a fresh profile (model read from a local server into the Cache API), and a 4 s recording 2.9 s with the model cached.
+- **The e2e build** (`wxt build --mode e2e`, `.output/chrome-mv3-e2e`) records clipboard writes, notifications and "Show in folder" in `storage.session` instead of performing them, and loads the model from a local server that serves transformers.js' `node_modules` cache: the suite never touches the developer's clipboard or screen and never downloads 291 MB.
+
 ## D7. Pointing gesture
 
 - **Alt+click points without executing**: the click is cancelled in the capture phase (`preventDefault` + `stopPropagation`), so pointing at "Delete" does not delete. Same convention as MCP Pointer. Must be verified to also cancel Chrome's Alt+click-to-download on links.
@@ -222,4 +235,4 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 
 ## Out of scope for Phase 1
 
-iframes, shadow DOM and canvas content; a UI to configure hosts; transcription inside the extension; MCP server; Phase 2 source injectors; Firefox.
+iframes, shadow DOM and canvas content; a UI to configure hosts; MCP server; Phase 2 source injectors; Firefox. (Transcription inside the extension was pulled forward on 2026-09-27: D1, D2 and D6 notes.)

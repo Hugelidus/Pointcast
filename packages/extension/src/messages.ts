@@ -4,6 +4,7 @@
  *   popup ───────── start / stop / attach-tab ─▶ service worker ── recorder-start / recorder-stop ──▶ offscreen
  *   keyboard shortcut (chrome.commands) ──────▶ service worker (same start / stop as the popup)
  *   content script ─ get-state ───────────────▶ service worker ◀── event-count ───────────────────── offscreen
+ *                                               service worker ◀── processing-progress / -done ──── offscreen
  *   content script ─ capture-event (draft) ───────────────────────────────────────────────────────▶ offscreen
  *   service worker ─ ping (one tab) ──────────▶ content script
  *
@@ -20,6 +21,8 @@
  */
 import { browser } from "wxt/browser";
 import type { CapturedEventDraft } from "@pointcast/core";
+import type { TranscriptionProgress } from "@pointcast/transcribe";
+import type { E2eRecord } from "./e2e-record";
 import type { RecorderState } from "./recorder-state";
 
 /** Answer to a user command (popup buttons). */
@@ -38,7 +41,56 @@ export type BackgroundMessage =
    * Sent by the popup for the active tab: makes sure a live content script runs there when the
    * tab is on a local dev host (injecting one if needed), and says whether the tab is captured.
    */
-  | { to: "background"; type: "attach-tab"; tabId: number };
+  | { to: "background"; type: "attach-tab"; tabId: number }
+  /** What the transcription worker is doing, throttled by the offscreen document. */
+  | { to: "background"; type: "processing-progress"; sessionId: string; progress: TranscriptionProgress }
+  /** Processing ended, well or not: the files to save and what to tell the user. */
+  | { to: "background"; type: "processing-done"; sessionId: string; result: ProcessingResult }
+  /** e2e builds only: a side effect that was recorded instead of performed (e2e-record.ts). */
+  | { to: "background"; type: "e2e-record"; record: E2eRecord };
+
+/** Chosen by the service worker from the popup's settings and what earlier runs taught it. */
+export interface ProcessingOptions {
+  /** Undefined: detect the language. */
+  language?: string;
+  /** The previous session's language, used when detection is unsure. */
+  fallbackLanguage?: string;
+  keepAudio: boolean;
+  /** Epoch ms after which transcription is abandoned; the session is then saved with its audio. */
+  deadline: number;
+}
+
+/**
+ * Files are handed over as blob: URLs created by the offscreen document. Offscreen documents
+ * only have chrome.runtime (no chrome.downloads), and runtime messages are JSON, so the bytes
+ * cannot travel to the service worker cheaply. A blob URL is a short string that
+ * chrome.downloads can fetch, because it belongs to the same extension origin. It stays valid
+ * while the offscreen document is open, so the service worker closes the document only after
+ * every download completes.
+ */
+export interface SessionFileUrl {
+  url: string;
+  /** Plain file name inside the session folder, e.g. "session.md". */
+  fileName: string;
+}
+
+export interface ProcessingResult {
+  /** In download order; the first one is what "Show in folder" selects. */
+  files: SessionFileUrl[];
+  /** The rendered spec, when transcription worked. */
+  markdown?: string;
+  /** True when the Markdown is on the clipboard. */
+  copied: boolean;
+  /** Language of the transcript. */
+  language?: string;
+  /** Transcription failed; the session and its audio were still saved. */
+  error?: string;
+  /** Worked, with something the user should know (audio problems, a language fallback, no copy). */
+  warning?: string;
+  audioMs: number;
+  /** Measured by the worker, for the next time estimate (processing/stats.ts). */
+  timings?: { loadMs: number; transcribeMs: number };
+}
 
 export type OffscreenMessage =
   | { to: "offscreen"; type: "recorder-start" }
@@ -47,7 +99,7 @@ export type OffscreenMessage =
    * sessionId is chosen by the service worker, which can check the downloads history for a
    * folder with the same name (two sessions started within the same second).
    */
-  | { to: "offscreen"; type: "recorder-stop"; extensionVersion: string; sessionId: string }
+  | { to: "offscreen"; type: "recorder-stop"; extensionVersion: string; sessionId: string; options: ProcessingOptions }
   | { to: "offscreen"; type: "capture-event"; draft: CapturedEventDraft };
 
 /** Sent with chrome.tabs.sendMessage to the tab's top frame (sendToTab). */
@@ -63,26 +115,12 @@ export type RecorderStartResult =
   | { ok: false; reason: "microphone-denied" | "error"; error: string };
 
 /**
- * Both files are handed over as blob: URLs created by the offscreen document. Offscreen
- * documents only have chrome.runtime (no chrome.downloads), and runtime messages are JSON,
- * so the bytes cannot travel to the service worker cheaply. A blob URL is a short string that
- * chrome.downloads can fetch, because it belongs to the same extension origin. It stays valid
- * while the offscreen document is open, so the service worker closes the document only after
- * both downloads complete.
+ * The recorder stopped the microphone and decoded the audio; processing goes on in the offscreen
+ * document and ends with a "processing-done" message. Answering now keeps each service worker
+ * event short: transcribing an hour of audio takes longer than Chrome lets one event run.
  */
 export type RecorderStopResult =
-  | {
-      ok: true;
-      sessionId: string;
-      audioUrl: string;
-      /** "audio.wav" normally; the raw recording's name when it could not be converted. */
-      audioFileName: string;
-      sessionUrl: string;
-      durationMs: number;
-      eventCount: number;
-      /** Something the user should know although the session was saved (e.g. audio problems). */
-      warning?: string;
-    }
+  | { ok: true; sessionId: string; durationMs: number; eventCount: number }
   | { ok: false; error: string };
 
 /** `id` is the event id assigned by the recorder ("e1", ...). Rejected when not recording. */
@@ -103,6 +141,9 @@ interface ResponseByType {
   "get-state": RecorderState;
   "event-count": null;
   "attach-tab": TabCapture;
+  "processing-progress": null;
+  "processing-done": { ok: true };
+  "e2e-record": null;
   "recorder-start": RecorderStartResult;
   "recorder-stop": RecorderStopResult;
   "capture-event": CaptureEventResult;

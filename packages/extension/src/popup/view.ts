@@ -1,6 +1,7 @@
 import { SESSIONS_FOLDER } from "@pointcast/core";
 import { LOCAL_HOSTS } from "../hosts";
 import type { TabCapture } from "../messages";
+import { formatDuration, processingView, type ProgressView } from "../processing/progress";
 import type { RecorderState } from "../recorder-state";
 
 /** What the popup shows for a given state: pure, so it is unit-tested without a browser. */
@@ -15,22 +16,54 @@ const STATUS_TEXT: Record<RecorderState["status"], string> = {
   idle: "Idle",
   starting: "Starting…",
   recording: "Recording",
-  stopping: "Saving…",
+  stopping: "Stopping…",
+  processing: "Processing…",
 };
 
 export function popupView(state: RecorderState): PopupView {
-  const busy = state.status === "starting" || state.status === "stopping";
+  const busy = state.status === "starting" || state.status === "stopping" || state.status === "processing";
   let message: PopupView["message"] = null;
   if (state.error) message = { text: state.error, isError: true };
   else if (state.status === "idle" && state.lastSessionId) {
-    const saved = `Saved to Downloads/${SESSIONS_FOLDER}/${state.lastSessionId}/`;
+    const copied = state.lastResult?.sessionId === state.lastSessionId && state.lastResult.copied;
+    const saved = `${copied ? "Copied — paste it into your agent. " : ""}Saved to Downloads/${SESSIONS_FOLDER}/${state.lastSessionId}/`;
     message = state.warning ? { text: `${saved} ${state.warning}`, isError: true } : { text: saved, isError: false };
   }
   return {
     statusText: STATUS_TEXT[state.status],
-    buttonText: state.status === "recording" || state.status === "stopping" ? "Stop" : "Record",
+    buttonText: state.status === "recording" ? "Stop" : "Record",
     buttonEnabled: !busy,
     message,
+  };
+}
+
+/** The progress panel while stopping and processing: the estimate, and what it is based on. */
+export function processingPanel(state: RecorderState, now: number): (ProgressView & { detail: string }) | null {
+  const info = state.processing;
+  if ((state.status !== "stopping" && state.status !== "processing") || !info) return null;
+  const detail = info.firstRun
+    ? `${formatDuration(info.audioMs)} of audio. The first time, the speech model is downloaded once (291 MB) and kept in the browser.`
+    : `${formatDuration(info.audioMs)} of audio. The time is estimated from earlier runs on this device.`;
+  return { ...processingView(info, now), detail };
+}
+
+/** After processing: what the result buttons can do, and how long it took. */
+export interface ResultView {
+  /** "Copy again": the Markdown is still in memory and the session did not fail. */
+  copyAgain: boolean;
+  /** chrome.downloads id to reveal with "Show in folder". */
+  showInFolder?: number;
+  /** "0:12 of audio processed in 0:06." */
+  timing: string | null;
+}
+
+export function resultView(state: RecorderState, hasMarkdown: boolean): ResultView | null {
+  const result = state.lastResult;
+  if (state.status !== "idle" || !result) return null;
+  return {
+    copyAgain: hasMarkdown && !state.error,
+    ...(result.downloadId !== undefined ? { showInFolder: result.downloadId } : {}),
+    timing: result.audioMs > 0 ? `${formatDuration(result.audioMs)} of audio processed in ${formatDuration(result.processingMs)}.` : null,
   };
 }
 

@@ -1,6 +1,6 @@
 import type { CapturedEventDraft } from "@pointcast/core";
 import { sendMessage, type CaptureEventResult } from "../messages";
-import { isRecording, type RecorderState } from "../recorder-state";
+import { IDLE_STATE, type RecorderState } from "../recorder-state";
 import { watchStore } from "../state-store";
 
 /**
@@ -23,29 +23,36 @@ export async function sendDraft(draft: CapturedEventDraft): Promise<CaptureEvent
 }
 
 /**
- * Calls `onChange(true|false)` now (after asking the service worker) and whenever recording
- * starts or stops. Returns an unsubscribe function, after which `onChange` is never called,
- * not even by an answer still on its way: a content script copy replaced by a newer one must
- * not start capturing again.
+ * Calls `onChange(state)` now (after asking the service worker) and whenever the recorder state
+ * changes: the content script turns capture on and off with it, and draws the pill (REC, then
+ * processing, then the outcome). Returns an unsubscribe function, after which `onChange` is
+ * never called, not even by an answer still on its way: a content script copy replaced by a
+ * newer one must not start capturing again.
  */
-export function followRecording(onChange: (recording: boolean) => void): () => void {
-  let current: boolean | undefined;
+export function followState(onChange: (state: RecorderState) => void): () => void {
   let following = true;
-  const apply = (state: RecorderState | undefined) => {
-    if (!following) return;
-    const recording = state !== undefined && isRecording(state);
-    if (recording === current) return;
-    current = recording;
-    onChange(recording);
+  let changed = false;
+  const apply = (state: RecorderState) => {
+    if (following) onChange(state);
   };
 
   // Subscribe before asking, so a change between the answer and the subscription is not missed.
   const unsubscribe = watchStore((changes) => {
-    if (changes.state) apply(changes.state);
+    if (!changes.state) return;
+    changed = true;
+    apply(changes.state);
   });
   // Asking the service worker (instead of reading storage directly) also wakes it up, which
   // runs its startup code that grants content scripts access to chrome.storage.session.
-  sendMessage({ to: "background", type: "get-state" }).then(apply, () => apply(undefined));
+  // A change seen in the meantime is newer than this answer, which is then dropped.
+  sendMessage({ to: "background", type: "get-state" }).then(
+    (state) => {
+      if (!changed) apply(state ?? IDLE_STATE);
+    },
+    () => {
+      if (!changed) apply(IDLE_STATE);
+    },
+  );
   return () => {
     // First, so late answers are ignored even if removing the listener throws (orphaned copy).
     following = false;

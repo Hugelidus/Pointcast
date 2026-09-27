@@ -1,10 +1,11 @@
 import { defineContentScript } from "wxt/utils/define-content-script";
 import { createCaptureController } from "../content/capture-controller";
 import { flashElement } from "../content/flash";
-import { createIndicator } from "../content/indicator";
-import { followRecording, sendDraft } from "../content/recorder-link";
+import { createIndicator, followWithPill } from "../content/indicator";
+import { followState, sendDraft } from "../content/recorder-link";
 import { LOCAL_HOST_MATCHES } from "../hosts";
 import { listenFor } from "../messages";
+import { isRecording } from "../recorder-state";
 
 /**
  * Runs from the manifest on every page load of a local dev host, and is also injected by the
@@ -25,7 +26,7 @@ export default defineContentScript({
   matches: [...LOCAL_HOST_MATCHES],
   runAt: "document_idle",
   main(ctx) {
-    const indicator = createIndicator(document);
+    const pill = followWithPill(createIndicator(document));
     const capture = createCaptureController(document, {
       // Fire and forget: the recorder answers asynchronously, and waiting would delay the
       // app's reaction to the click. A rejected draft (recording just stopped) is dropped.
@@ -36,20 +37,17 @@ export default defineContentScript({
     // calls only touch the DOM, so they cannot fail in an orphaned copy.
     ctx.onInvalidated(() => {
       capture.stop();
-      indicator.hide();
+      pill.stop();
     });
 
     // "Is a live copy here?" asked by the service worker before it injects one. An orphaned copy
     // cannot receive it, so a missing answer means the tab needs a new copy.
     const stopAnswering = listenFor("content", async () => ({ alive: true }));
-    const unfollow = followRecording((recording) => {
-      if (recording) {
-        indicator.show();
-        capture.start();
-      } else {
-        capture.stop();
-        indicator.hide();
-      }
+    const unfollow = followState((state) => {
+      // Capture runs only while recording; the pill also shows what happens after Stop.
+      if (isRecording(state)) capture.start();
+      else capture.stop();
+      pill.update(state);
     });
     ctx.onInvalidated(() => {
       // Extension APIs may throw in a copy cut off by an extension reload; nothing to undo then.

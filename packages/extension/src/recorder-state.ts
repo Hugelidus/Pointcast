@@ -1,14 +1,34 @@
+import type { ProcessingInfo } from "./processing/progress";
+
 /**
  * Recorder state machine, shared by the service worker (the only writer), the popup and
  * the content scripts (readers). It lives in chrome.storage.session, never in variables,
  * because Chrome stops the service worker after ~30 s idle (D6).
  *
- *   idle ──start──▶ starting ──recorder started──▶ recording ──stop──▶ stopping ──files saved──▶ idle
- *     ▲                │ (microphone denied / error)                     │ (error)
- *     └────────────────┴─────────────────────────────────────────────────┘
+ *   idle ─start─▶ starting ─started─▶ recording ─stop─▶ stopping ─audio decoded─▶ processing ─files saved─▶ idle
+ *     ▲              │ (microphone denied / error)          │ (error)                  │ (error, timeout)
+ *     └──────────────┴──────────────────────────────────────┴──────────────────────────┘
+ *
+ * stopping: the recorder stops the microphone and decodes the audio (seconds at most).
+ * processing: the offscreen document transcribes, fuses, renders and copies the Markdown, then
+ * the service worker saves the files (D1 note 2026-09-27).
  */
 
-export type RecorderStatus = "idle" | "starting" | "recording" | "stopping";
+export type RecorderStatus = "idle" | "starting" | "recording" | "stopping" | "processing";
+
+/** How the last processing ended, for the popup's details and the in-page "copied" moment. */
+export interface LastResult {
+  sessionId: string;
+  /** Date.now() when the files were saved. */
+  finishedAt: number;
+  /** True when the Markdown reached the clipboard. */
+  copied: boolean;
+  /** chrome.downloads id of a file in the session folder, for "Show in folder". */
+  downloadId?: number;
+  audioMs: number;
+  /** From Stop to saved. */
+  processingMs: number;
+}
 
 export interface RecorderState {
   status: RecorderStatus;
@@ -24,6 +44,11 @@ export interface RecorderState {
   error?: string;
   /** Problem with a session that was still saved (e.g. audio kept only as the raw recording). */
   warning?: string;
+  /** While stopping and processing: the stage and the time estimate the pill and popup show. */
+  processing?: ProcessingInfo;
+  /** While processing saves the files: what lastResult will say once they are saved. */
+  pendingResult?: Omit<LastResult, "finishedAt" | "processingMs">;
+  lastResult?: LastResult;
 }
 
 /** chrome.storage.session key holding the RecorderState. */
@@ -44,13 +69,20 @@ export const EVENT_COUNT_KEY = "eventCount";
  */
 export const LAST_EVENT_KEY = "lastEvent";
 
+/**
+ * chrome.storage.session key holding the last session's Markdown, for the popup's "Copy again".
+ * In memory only (storage.session), like the rest of the state: gone when the browser closes,
+ * while session.md stays in the downloads folder.
+ */
+export const LAST_MARKDOWN_KEY = "lastMarkdown";
+
 export const IDLE_STATE: RecorderState = { status: "idle" };
 
 /** Storage may hold anything (or nothing, after a browser restart); fall back to idle. */
 export function parseState(value: unknown): RecorderState {
   if (typeof value !== "object" || value === null) return IDLE_STATE;
   const status = (value as { status?: unknown }).status;
-  const valid: readonly unknown[] = ["idle", "starting", "recording", "stopping"];
+  const valid: readonly unknown[] = ["idle", "starting", "recording", "stopping", "processing"];
   return valid.includes(status) ? (value as RecorderState) : IDLE_STATE;
 }
 

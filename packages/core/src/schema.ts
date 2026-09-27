@@ -78,6 +78,42 @@ export interface ElementInfo {
    * data (React, Vue, Svelte…) when the page exposes it. Absent in production builds.
    */
   component?: ComponentInfo;
+  /**
+   * The chain of APP-owned component instances that rendered the element, innermost first, at
+   * most 3, read from the framework's dev-mode data. Each frame is where that instance is written
+   * (its call site), so the agent lands on the right copy of a shared component. Library and
+   * generated frames are never included. Absent without dev metadata and in older sessions.
+   */
+  renderedBy?: CodeFrame[];
+  /**
+   * Code locations found by resolving the element against the project's source (local repo,
+   * dev server or GitHub). Only unambiguous matches are listed; absent when nothing was resolved.
+   */
+  resolved?: ResolvedLocation[];
+}
+
+/** One app-owned component instance in `ElementInfo.renderedBy`. */
+export interface CodeFrame {
+  /** Component name as the framework reports it, e.g. "ChartWidget". */
+  component?: string;
+  /** Project-relative file where this instance is written, e.g. "src/routes/Dashboard.svelte". */
+  file: string;
+  line?: number;
+  column?: number;
+}
+
+/** A location in `ElementInfo.resolved`. */
+export interface ResolvedLocation {
+  /**
+   * "text": the element's literal (text, label or href) appears exactly once in this file of the
+   * chain; "data": the literal lives in a data file imported by a chain file.
+   */
+  kind: "text" | "data";
+  /** Project-relative path. */
+  file: string;
+  line: number;
+  /** Where the source was read. */
+  via: "repo" | "dev-server" | "github";
 }
 
 /** Dev-mode framework information for an element (`ElementInfo.component`). */

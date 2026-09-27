@@ -9,6 +9,14 @@ import { AUDIO_FILE } from "./session-file";
 
 /** How often the recording is checked for a place to cut. */
 const POLL_MS = 2_000;
+/**
+ * Live transcription covers the first 20 minutes; Stop transcribes the rest. Each check decodes
+ * the whole recording so far (see audioSoFar), so its cost grows with the recording and the total
+ * with its square: a 60-minute recording would decode about 40 hours of audio, with a 16 kHz
+ * copy of everything each time, next to the ~1 GB model. Past the limit, the recording stays
+ * safe and the wait after Stop grows instead.
+ */
+export const LIVE_LIMIT_S = 20 * 60;
 const RATE = AUDIO_FILE.sampleRate;
 
 export interface LiveDeps {
@@ -50,6 +58,7 @@ export class LiveTranscription {
   #language: string | undefined;
   #engine = "";
   #loadMs = 0;
+  #modelLoaded = false;
   readonly #pieces: { startSample: number; words: Word[] }[] = [];
   /** Pieces are transcribed one after the other, in recording order. Never rejects. */
   #queue: Promise<unknown>;
@@ -64,12 +73,24 @@ export class LiveTranscription {
   ) {
     this.#language = startLanguage;
     this.#queue = deps.worker.preload().then(
-      (ms) => (this.#loadMs = ms),
+      (ms) => {
+        this.#loadMs = ms;
+        this.#modelLoaded = true;
+      },
       (error: unknown) => (this.#failure ??= error),
     );
     this.#timer = setInterval(() => {
       this.#polling ??= this.#poll().finally(() => (this.#polling = undefined));
     }, POLL_MS);
+  }
+
+  /**
+   * Whether the model finished loading during the recording. Its progress reports went nowhere
+   * (nobody was waiting), so after Stop there is no "model-ready" report to move the popup past
+   * "Downloading the speech model".
+   */
+  get modelLoaded(): boolean {
+    return this.#modelLoaded;
   }
 
   /** Audio recorded but not transcribed yet, in ms, for the estimate shown after Stop. */
@@ -115,6 +136,10 @@ export class LiveTranscription {
 
   async #poll(): Promise<void> {
     if (this.#failure !== undefined) return;
+    if (this.#from >= LIVE_LIMIT_S * RATE) {
+      clearInterval(this.#timer);
+      return;
+    }
     // Decoding the whole recording costs a little CPU: only when a cut is possible.
     if (this.deps.recordedMs() < ((this.#from / RATE) + MIN_SEGMENT_S + 1) * 1000) return;
     try {

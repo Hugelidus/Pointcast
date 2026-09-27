@@ -3,6 +3,7 @@ import type { CapturedEventDraft } from "@pointcast/core";
 import { UI_ATTRIBUTE } from "@pointcast/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { startCapture } from "./capture";
+import type { CaptureOptions } from "./options";
 import { loadPlayground, type LoadOptions, type PlaygroundPage } from "./test-utils/playground";
 
 type Win = Window & typeof globalThis;
@@ -28,7 +29,7 @@ afterEach(() => {
 });
 
 /** Loads a playground page with its scripts running, and records everything startCapture emits. */
-function setup(page: PlaygroundPage = "index.html", load: LoadOptions = {}): Harness {
+function setup(page: PlaygroundPage = "index.html", load: LoadOptions = {}, options: Partial<CaptureOptions> = {}): Harness {
   const dom = loadPlayground(page, { runScripts: true, ...load });
   const win = dom.window as unknown as Win;
   const doc = win.document;
@@ -41,7 +42,7 @@ function setup(page: PlaygroundPage = "index.html", load: LoadOptions = {}): Har
       drafts.push(draft);
       targets.push(target);
     },
-    { now: () => clock, acceptUntrusted: true },
+    { now: () => clock, acceptUntrusted: true, ...options },
   );
   const harness: Harness = {
     win,
@@ -206,6 +207,17 @@ describe("click capture (plan step 5, revised 2026-09-26: plain clicks are no lo
     const { win, drafts, q } = setup("index.html", { suffix: "?tab=2&token=abc123#access_token=xyz" });
     click(win, q("#export-btn"), { altKey: true });
     expect(drafts[0]?.url).toBe("http://localhost:5500/index.html?tab=2&token=REDACTED#access_token=REDACTED");
+  });
+
+  it("redacts personal data in the event URL on a site that is not the user's own app", () => {
+    const suffix = "?email=bob%40example.com&phone=612345678&tab=2";
+    const remote = setup("index.html", { suffix }, { redactPersonalData: true });
+    click(remote.win, remote.q("#export-btn"), { altKey: true });
+    expect(remote.drafts[0]?.url).toBe("http://localhost:5500/index.html?email=[redacted]&phone=[redacted]&tab=2");
+
+    const local = setup("index.html", { suffix });
+    click(local.win, local.q("#export-btn"), { altKey: true });
+    expect(local.drafts[0]?.url).toBe(`http://localhost:5500/index.html${suffix}`);
   });
 
   it("carries the new URL after an SPA route change driven by an uncaptured plain click", () => {

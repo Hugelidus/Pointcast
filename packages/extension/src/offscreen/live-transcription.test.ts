@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TranscribeDone, TranscribeJob } from "../transcriber/protocol";
-import { LiveTranscription, type LiveDeps } from "./live-transcription";
+import { LIVE_LIMIT_S, LiveTranscription, type LiveDeps } from "./live-transcription";
 
 const RATE = 16000;
 const OPTIONS = { deadline: Number.MAX_SAFE_INTEGER, onProgress: () => undefined };
@@ -118,5 +118,39 @@ describe("LiveTranscription", () => {
     const changed = record(fakeWorker(), "es").live;
     await vi.advanceTimersByTimeAsync(20_000);
     await expect(changed.finish(RECORDING.subarray(0, 20 * RATE), { ...OPTIONS, language: "en" })).rejects.toThrow("language was changed");
+  });
+
+  it("says whether the model finished loading during the recording", async () => {
+    const { live } = record(fakeWorker());
+    expect(live.modelLoaded).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(live.modelLoaded).toBe(true);
+    live.cancel();
+  });
+
+  it("stops decoding after the first LIVE_LIMIT_S of audio: each check decodes everything so far", async () => {
+    // Silence: a pause everywhere, so pieces are cut as soon as possible.
+    const total = (LIVE_LIMIT_S + 120) * RATE;
+    const long = new Float32Array(total);
+    const worker = fakeWorker();
+    const startedAt = Date.now();
+    const recordedMs = () => Date.now() - startedAt;
+    const audioSoFar = vi.fn(async () => long.subarray(0, Math.min(total, Math.floor((recordedMs() * RATE) / 1000))));
+    const live = new LiveTranscription({ worker, audioSoFar, recordedMs }, undefined);
+
+    await vi.advanceTimersByTimeAsync((LIVE_LIMIT_S + 60) * 1000);
+    const decodes = audioSoFar.mock.calls.length;
+    const pieces = worker.jobs.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(audioSoFar).toHaveBeenCalledTimes(decodes);
+    expect(worker.jobs).toHaveLength(pieces);
+    const covered = worker.jobs.reduce((sum, job) => sum + job.samples.length, 0) / RATE;
+    expect(covered).toBeGreaterThanOrEqual(LIVE_LIMIT_S);
+    expect(covered).toBeLessThan(LIVE_LIMIT_S + 30);
+
+    // Stop transcribes the rest in one piece.
+    const done = await live.finish(long, OPTIONS);
+    expect(worker.jobs).toHaveLength(pieces + 1);
+    expect(done.audioMs! / 1000).toBeCloseTo(LIVE_LIMIT_S + 120 - covered, 0);
   });
 });

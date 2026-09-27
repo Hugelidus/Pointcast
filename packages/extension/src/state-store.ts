@@ -4,7 +4,6 @@ import { parseStats, STATS_KEY, type ProcessingStats } from "./processing/stats"
 import {
   EVENT_COUNT_KEY,
   LAST_EVENT_KEY,
-  LAST_MARKDOWN_KEY,
   parseLastEvent,
   parseState,
   parseUndone,
@@ -98,15 +97,34 @@ export function watchStore(onChange: (changes: StoredChanges) => void): () => vo
   return () => browser.storage.onChanged.removeListener(listener);
 }
 
-/** The last session's Markdown, for "Copy again"; undefined when there is none. */
+/**
+ * The last session's Markdown, for the popup's "Copy again". Not in storage.session: content
+ * scripts can read that whole area (background.ts opens it to them for the recorder state), and
+ * a content script on an enabled remote site must never see the transcript of a local app. The
+ * extension origin's Cache API is reachable from the service worker and the popup only. It
+ * persists on disk, so background.ts clears it when the browser starts, like storage.session.
+ */
+const LAST_MARKDOWN_CACHE = "pointcast-last-session";
+/** Cache keys must be http(s) URLs; nothing is ever fetched from this one. */
+const LAST_MARKDOWN_URL = "https://pointcast.invalid/last-session.md";
+
+/** Undefined when there is none, or when the cache cannot be read: the popup must still open. */
 export async function readLastMarkdown(): Promise<string | undefined> {
-  const stored = await area.get(LAST_MARKDOWN_KEY);
-  const markdown = stored[LAST_MARKDOWN_KEY];
-  return typeof markdown === "string" ? markdown : undefined;
+  try {
+    const response = await (await caches.open(LAST_MARKDOWN_CACHE)).match(LAST_MARKDOWN_URL);
+    return response ? await response.text() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function writeLastMarkdown(markdown: string): Promise<void> {
-  await area.set({ [LAST_MARKDOWN_KEY]: markdown });
+  const response = new Response(markdown, { headers: { "content-type": "text/markdown; charset=utf-8" } });
+  await (await caches.open(LAST_MARKDOWN_CACHE)).put(LAST_MARKDOWN_URL, response);
+}
+
+export async function clearLastMarkdown(): Promise<void> {
+  await caches.delete(LAST_MARKDOWN_CACHE);
 }
 
 /** chrome.storage.local: settings and what earlier runs taught must survive browser restarts. */

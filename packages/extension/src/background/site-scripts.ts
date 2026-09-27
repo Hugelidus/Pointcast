@@ -1,6 +1,7 @@
 import { browser } from "wxt/browser";
 import { enabledSitePatterns } from "../sites";
 import { writeEnabledSites } from "../state-store";
+import { createSerialQueue } from "./serial";
 
 /**
  * Content scripts for the sites the user enabled (D8 note 2026-09-27).
@@ -59,16 +60,28 @@ export interface ScriptingAccess {
 }
 
 /**
- * Makes the registered scripts match the enabled sites; returns those sites. Unregister, then
- * register: simpler than diffing, and updateContentScripts cannot add a script that is missing.
+ * One sync at a time. Grant and removal events can fire back to back (a site enabled, then
+ * removed); two interleaved syncs would each unregister the other's scripts, and the loser's
+ * stale grant list could end up registered.
  */
-export async function syncSiteScripts(access: ScriptingAccess): Promise<string[]> {
-  const sites = enabledSitePatterns(await access.grantedOrigins());
-  const ours = (await access.registeredIds()).filter((id) => id === SITE_SCRIPT_ID || id === SITE_FRAMEWORK_SCRIPT_ID);
-  if (ours.length > 0) await access.unregister(ours);
-  const scripts = siteScripts(sites);
-  if (scripts.length > 0) await access.register(scripts);
-  return sites;
+const serially = createSerialQueue();
+
+/**
+ * Makes the registered scripts match the enabled sites, then tells open pages which sites are
+ * enabled (SITES_KEY), so a page on a removed site stops capturing without a reload; returns
+ * those sites. Unregister, then register: simpler than diffing, and updateContentScripts cannot
+ * add a script that is missing.
+ */
+export function syncSiteScripts(access: ScriptingAccess): Promise<string[]> {
+  return serially(async () => {
+    const sites = enabledSitePatterns(await access.grantedOrigins());
+    const ours = (await access.registeredIds()).filter((id) => id === SITE_SCRIPT_ID || id === SITE_FRAMEWORK_SCRIPT_ID);
+    if (ours.length > 0) await access.unregister(ours);
+    const scripts = siteScripts(sites);
+    if (scripts.length > 0) await access.register(scripts);
+    await writeEnabledSites(sites);
+    return sites;
+  });
 }
 
 const chromeScripting: ScriptingAccess = {
@@ -91,14 +104,10 @@ export async function enabledSites(): Promise<string[]> {
   return enabledSitePatterns(await chromeScripting.grantedOrigins());
 }
 
-/**
- * syncSiteScripts against Chrome, then tells open pages which sites are enabled (SITES_KEY), so
- * a page on a removed site stops capturing without a reload. Never rejects: a failed sync is
- * logged and retried by the next one.
- */
+/** syncSiteScripts against Chrome. Never rejects: a failed sync is logged and retried by the next one. */
 export async function syncRegisteredSiteScripts(): Promise<void> {
   try {
-    await writeEnabledSites(await syncSiteScripts(chromeScripting));
+    await syncSiteScripts(chromeScripting);
   } catch (error) {
     console.error("[pointcast] could not register the content scripts for enabled sites", error);
   }

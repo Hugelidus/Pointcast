@@ -114,7 +114,7 @@ describe("Recorder stop", () => {
 
   it("answers once the audio is decoded, and hands the session over for processing", async () => {
     const { recorder, jobs } = await recordOneEvent();
-    expect(await stop(recorder)).toEqual({ ok: true, sessionId: "2026-09-26_18-30-05", durationMs: 4000, pendingMs: 4000, eventCount: 1 });
+    expect(await stop(recorder)).toEqual({ ok: true, sessionId: "2026-09-26_18-30-05", durationMs: 4000, pendingMs: 4000, modelLoaded: false, eventCount: 1 });
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({
       sessionId: "2026-09-26_18-30-05",
@@ -155,7 +155,7 @@ describe("Recorder stop", () => {
   });
 
   it("starts live transcription at Record in the chosen language, and hands it over at Stop", async () => {
-    const live = { pendingMs: vi.fn(() => 1_000), cancel: vi.fn() };
+    const live = { pendingMs: vi.fn(() => 1_000), modelLoaded: true, cancel: vi.fn() };
     const startLive = vi.fn(() => live as unknown as LiveTranscription);
     const jobs: ProcessingJob[] = [];
     const recorder = new Recorder((job) => jobs.push(job), startLive);
@@ -163,7 +163,8 @@ describe("Recorder stop", () => {
     expect(startLive).toHaveBeenCalledWith(expect.objectContaining({ t0: T0 }), "es");
 
     // Only the audio live transcription has not done yet is left to wait for.
-    expect(await stop(recorder)).toMatchObject({ ok: true, durationMs: 4000, pendingMs: 1_000 });
+    // The model loaded during the recording: nothing left to download.
+    expect(await stop(recorder)).toMatchObject({ ok: true, durationMs: 4000, pendingMs: 1_000, modelLoaded: true });
     expect(live.pendingMs).toHaveBeenCalledWith(4000);
     expect(jobs[0]?.live).toBe(live);
   });

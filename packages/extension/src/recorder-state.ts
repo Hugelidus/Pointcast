@@ -70,13 +70,6 @@ export const EVENT_COUNT_KEY = "eventCount";
 export const LAST_EVENT_KEY = "lastEvent";
 
 /**
- * chrome.storage.session key holding the last session's Markdown, for the popup's "Copy again".
- * In memory only (storage.session), like the rest of the state: gone when the browser closes,
- * while session.md stays in the downloads folder.
- */
-export const LAST_MARKDOWN_KEY = "lastMarkdown";
-
-/**
  * chrome.storage.session key holding the last Undo: which event was removed, so the content
  * script that captured it can flash the element, and every visible page can say what was undone.
  * `at` makes each Undo a change even when the same id is undone twice (e3 undone, a new e3

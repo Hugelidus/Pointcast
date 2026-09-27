@@ -2,7 +2,7 @@ import { UI_ATTRIBUTE, type CapturedEventDraft, type Gesture, type SelectionInfo
 import { describeElement } from "./describe";
 import { isShadowRoot } from "./dom";
 import { DEFAULT_CAPTURE_OPTIONS, type CaptureOptions } from "./options";
-import { redactPersonalText } from "./personal";
+import { redactPersonalText, redactPersonalUrl } from "./personal";
 import { boundaryElement, readRange } from "./selection";
 import { readStyles } from "./styles";
 import { redactUrl } from "./url";
@@ -115,7 +115,11 @@ export function startCapture(
   let shadowRootsAtPress: SelectionRoot[] = [];
   let selectEmitted = false;
 
-  const url = (): string => redactUrl(win.location.href);
+  const url = (): string => {
+    const href = redactUrl(win.location.href);
+    // On a site that is not the user's own app, the URL can name a customer as well as the page can.
+    return settings.redactPersonalData ? redactPersonalUrl(href) : href;
+  };
 
   const emitElementEvent = (gesture: Gesture, target: Element, at: number): void => {
     const element = describeElement(target, settings);

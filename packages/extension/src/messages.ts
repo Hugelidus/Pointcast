@@ -130,8 +130,11 @@ export type RecorderStartResult =
  * event short: transcribing an hour of audio takes longer than Chrome lets one event run.
  */
 export type RecorderStopResult =
-  /** `pendingMs`: audio not transcribed yet (live transcription did the rest), for the estimate. */
-  | { ok: true; sessionId: string; durationMs: number; pendingMs: number; eventCount: number }
+  /**
+   * `pendingMs`: audio not transcribed yet (live transcription did the rest), for the estimate.
+   * `modelLoaded`: live transcription already loaded the model, so nothing is downloaded after Stop.
+   */
+  | { ok: true; sessionId: string; durationMs: number; pendingMs: number; modelLoaded: boolean; eventCount: number }
   | { ok: false; error: string };
 
 /**

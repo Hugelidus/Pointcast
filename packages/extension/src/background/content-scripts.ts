@@ -114,9 +114,12 @@ const chromeTabs: TabAccess = {
     if (!answer?.alive) throw new Error("The content script did not answer.");
   },
   async inject(tabId) {
-    // The very file the manifest lists for entrypoints/content.ts. WXT types this path from the
-    // build's entrypoints, so renaming the content script breaks the typecheck, not the injection.
-    // Top frame only and the extension's isolated world, like the manifest script.
+    // The very files the manifest lists for entrypoints/framework.content.ts and content.ts. WXT
+    // types these paths from the build's entrypoints, so renaming a content script breaks the
+    // typecheck, not the injection. Top frame only, each in its manifest world. The MAIN-world
+    // bridge first: without it, events on this page would lack their component name and file
+    // until a reload. Injecting it twice is harmless (installComponentBridge is idempotent).
+    await browser.scripting.executeScript({ target: { tabId }, world: "MAIN", files: ["/content-scripts/framework.js"] });
     await browser.scripting.executeScript({ target: { tabId }, files: ["/content-scripts/content.js"] });
   },
 };

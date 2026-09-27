@@ -12,8 +12,17 @@ function fakeChrome(granted: string[], registered: SiteScript[] = [], otherIds: 
   const access: ScriptingAccess = {
     grantedOrigins: async () => granted,
     registeredIds: async () => [...scripts.keys()],
-    unregister: vi.fn(async (ids: string[]) => ids.forEach((id) => scripts.delete(id))),
-    register: vi.fn(async (list: SiteScript[]) => list.forEach((script) => scripts.set(script.id, script))),
+    // Like Chrome: unknown ids and duplicate ids reject, and each call takes a moment.
+    unregister: vi.fn(async (ids: string[]) => {
+      await Promise.resolve();
+      if (ids.some((id) => !scripts.has(id))) throw new Error("Nonexistent script ID");
+      ids.forEach((id) => scripts.delete(id));
+    }),
+    register: vi.fn(async (list: SiteScript[]) => {
+      await Promise.resolve();
+      if (list.some((script) => scripts.has(script.id))) throw new Error("Duplicate script ID");
+      list.forEach((script) => scripts.set(script.id, script));
+    }),
   };
   return { access, scripts };
 }
@@ -48,5 +57,17 @@ describe("syncSiteScripts", () => {
     expect(await syncSiteScripts(none.access)).toEqual([]);
     expect([...none.scripts.keys()]).toEqual(["someone-else"]);
     expect(none.access.register).not.toHaveBeenCalled();
+  });
+
+  it("runs back-to-back syncs one after the other, so the last grant list wins", async () => {
+    // A site enabled, then removed right away: each sync sees the grants of its own event.
+    const answers = [["*://a.org/*"], []];
+    const { access, scripts } = fakeChrome([], siteScripts(["*://old.org/*"]));
+    access.grantedOrigins = async () => answers.shift() ?? [];
+    const first = syncSiteScripts(access);
+    const second = syncSiteScripts(access);
+    expect(await first).toEqual(["*://a.org/*"]);
+    expect(await second).toEqual([]);
+    expect(scripts.size).toBe(0);
   });
 });

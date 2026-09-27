@@ -54,6 +54,15 @@ vi.mock("wxt/browser", () => ({
     },
   },
 }));
+/** The extension origin's Cache API, where the last Markdown is kept (state-store.ts). */
+const markdownCache = new Map<string, string>();
+vi.stubGlobal("caches", {
+  open: async () => ({
+    match: async (url: string) => (markdownCache.has(url) ? new Response(markdownCache.get(url)) : undefined),
+    put: async (url: string, response: Response) => void markdownCache.set(url, await response.text()),
+  }),
+  delete: async () => markdownCache.clear(),
+});
 vi.mock("../messages", () => ({ sendMessage: (message: Message) => fake.sendMessage(message) }));
 vi.mock("./badge", () => ({ showBadge: async () => undefined, showOutcomeBadge: fake.outcomeBadge }));
 vi.mock("./notify", () => ({ notify: fake.notify }));
@@ -70,16 +79,17 @@ vi.mock("./offscreen-document", () => ({
 
 const commands = await import("./commands");
 const { browser } = await import("wxt/browser");
+const { readLastMarkdown } = await import("../state-store");
 
 const T0 = new Date(2026, 8, 26, 18, 30, 5, 500).getTime();
 const BASE_ID = formatSessionId(new Date(T0));
 
 const state = (): RecorderState => fake.storage.get("recorder") as RecorderState;
 
-function recorderStops(durationMs = 12_000, pendingMs = durationMs): void {
+function recorderStops(durationMs = 12_000, pendingMs = durationMs, modelLoaded = false): void {
   fake.sendMessage.mockImplementation(async (message) => {
     if (message.type !== "recorder-stop") return undefined;
-    return { ok: true, sessionId: message.sessionId, durationMs, pendingMs, eventCount: 2 } satisfies RecorderStopResult;
+    return { ok: true, sessionId: message.sessionId, durationMs, pendingMs, modelLoaded, eventCount: 2 } satisfies RecorderStopResult;
   });
 }
 
@@ -113,6 +123,7 @@ const DONE: ProcessingResult = {
 beforeEach(() => {
   fake.storage.clear();
   fake.local.clear();
+  markdownCache.clear();
   fake.downloads.clear();
   fake.alarms.clear();
   fake.offscreenOpen = false;
@@ -170,6 +181,27 @@ describe("stopRecording", () => {
     // The popup still says how long the recording is; the wait is for the last 10 s only.
     expect(processing?.audioMs).toBe(150_000);
     expect((processing?.estimatedEnd ?? 0) - (processing?.startedAt ?? 0)).toBe(1_000 + 1_000 + 500 + 2_000);
+  });
+
+  it("on a first run, skips the download stage when live transcription already loaded the model", async () => {
+    fake.storage.set("recorder", { status: "recording", t0: T0 });
+    fake.offscreenOpen = true;
+    recorderStops(150_000, 10_000, true);
+    expect(await commands.stopRecording()).toEqual({ ok: true });
+
+    const { processing } = state();
+    expect(processing).toMatchObject({ stage: "transcribing", firstRun: true });
+    expect(processing?.estimatedEnd).toBeGreaterThan(processing?.startedAt ?? Infinity);
+  });
+
+  it("leaves out the model load from the estimate once live transcription loaded it", async () => {
+    fake.local.set("processingStats", { speed: { loadMs: 1000, msPerAudioSecond: 200 }, modelReady: true });
+    fake.storage.set("recorder", { status: "recording", t0: T0 });
+    fake.offscreenOpen = true;
+    recorderStops(150_000, 10_000, true);
+    await commands.stopRecording();
+    const { processing } = state();
+    expect((processing?.estimatedEnd ?? 0) - (processing?.startedAt ?? 0)).toBe(1_000 + 500 + 2_000);
   });
 
   it("picks a new folder when a session in the same second already used the id", async () => {
@@ -231,7 +263,9 @@ describe("finishProcessing", () => {
       lastResult: { sessionId: BASE_ID, copied: true, downloadId: 1, audioMs: 12_000 },
     });
     expect(state().error).toBeUndefined();
-    expect(fake.storage.get("lastMarkdown")).toBe(DONE.markdown);
+    expect(await readLastMarkdown()).toBe(DONE.markdown);
+    // Never where content scripts can read it: that area is open to them (background.ts).
+    expect([...fake.storage.values()]).not.toContain(DONE.markdown);
     // First run: the load time included the download, so only the transcription speed is learned.
     expect(fake.local.get("processingStats")).toEqual({
       speed: { loadMs: 2_000, msPerAudioSecond: 275 },
@@ -256,7 +290,7 @@ describe("finishProcessing", () => {
       error: "Could not transcribe: offline.",
     });
     expect(state()).toMatchObject({ status: "idle", lastSessionId: BASE_ID, error: "Could not transcribe: offline." });
-    expect(fake.storage.has("lastMarkdown")).toBe(false);
+    expect(await readLastMarkdown()).toBeUndefined();
     expect(fake.outcomeBadge).toHaveBeenCalledWith(false);
     expect(fake.notify).toHaveBeenCalledWith("pointcast: could not transcribe", "Could not transcribe: offline.");
   });
@@ -275,6 +309,26 @@ describe("finishProcessing", () => {
     await commands.finishProcessing(BASE_ID, DONE);
     await commands.finishProcessing("another-session", DONE);
     expect(fake.downloads.size).toBe(3);
+  });
+
+  it("ends in an error when a download cannot start, so a retried report saves nothing twice", async () => {
+    await stopped();
+    const download = browser.downloads.download;
+    browser.downloads.download = async (options) => {
+      if (options.filename?.endsWith("words.json")) throw new Error("Invalid filename");
+      return download(options);
+    };
+    try {
+      expect(await commands.finishProcessing(BASE_ID, DONE)).toEqual({ ok: true });
+      expect(await commands.finishProcessing(BASE_ID, DONE)).toEqual({ ok: true });
+    } finally {
+      browser.downloads.download = download;
+    }
+    expect(fake.downloads.size).toBe(2);
+    expect(state()).toMatchObject({ status: "idle", error: `Saving session ${BASE_ID} failed: Invalid filename` });
+    expect(fake.offscreenOpen).toBe(false);
+    expect(fake.alarms.size).toBe(0);
+    expect(fake.notify).toHaveBeenCalledWith("pointcast: saving failed", expect.stringContaining("Invalid filename"));
   });
 
   it("does not notify when the user turned notifications off", async () => {

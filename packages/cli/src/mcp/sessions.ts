@@ -40,7 +40,12 @@ export async function listSessions(options: ResolveSessionsBaseOptions, limit?: 
   return summaries;
 }
 
-/** Resolves "latest" the same way `pointcast process` does; an explicit id is just joined onto the base. */
+/**
+ * Resolves "latest" the same way `pointcast process` does; an explicit id is joined onto the
+ * base. The id comes from a coding agent, which text captured from a web page could steer, so it
+ * must be one folder name: "../elsewhere" would read, and let getSession write session.md,
+ * outside the sessions folder.
+ */
 export async function resolveSessionDirById(
   options: ResolveSessionsBaseOptions,
   id: string,
@@ -49,6 +54,9 @@ export async function resolveSessionDirById(
   if (id === "latest") {
     const dirs = await listSessionDirs(base);
     return dirs[0]!;
+  }
+  if (id === "" || id === "." || id === ".." || /[\\/]/.test(id) || id !== path.basename(id)) {
+    throw new CliError(`"${id}" is not a session id: pass a folder name from list_sessions, or "latest".`);
   }
   return path.join(base, id);
 }

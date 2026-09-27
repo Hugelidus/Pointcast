@@ -31,12 +31,18 @@ export function patternHost(pattern: string): string {
   return /^[^:]+:\/\/([^/]+)\//.exec(pattern)?.[1] ?? pattern;
 }
 
+// A pattern for one exact host, so not <all_urls>, a "*" host, or a "*.example.com" host.
+const EXACT_HOST_PATTERN = /^[^:]+:\/\/[^/*]+\//;
+
 /**
  * The enabled sites among the origins Chrome reports as granted (chrome.permissions.getAll):
  * everything except the manifest's local dev hosts. Deduplicated and sorted for a stable list.
+ * Sites are enabled one host at a time (D8), so a wildcard grant (Chrome's own "On all sites"
+ * menu) enables nothing: registering it would capture on every site, banks and webmail
+ * included, while the popup, which matches exact hosts, said those pages were not captured.
  */
 export function enabledSitePatterns(granted: readonly string[] | undefined): string[] {
-  const sites = (granted ?? []).filter((origin) => !LOCAL_HOST_MATCHES.includes(origin));
+  const sites = (granted ?? []).filter((origin) => !LOCAL_HOST_MATCHES.includes(origin) && EXACT_HOST_PATTERN.test(origin));
   return [...new Set(sites)].sort();
 }
 

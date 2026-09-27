@@ -10,6 +10,7 @@ const fake = vi.hoisted(() => {
   const listeners = {
     command: [] as ((command: string) => void)[],
     installed: [] as (() => void)[],
+    startup: [] as (() => void)[],
     downloads: [] as ((delta: object) => void)[],
     alarms: [] as ((alarm: { name: string }) => void)[],
     permissions: [] as (() => void)[],
@@ -19,6 +20,7 @@ const fake = vi.hoisted(() => {
     finishRecovery: undefined as (() => void) | undefined,
     toggleRecording: vi.fn(async () => ({ ok: true }) as const),
     listenFor: vi.fn(),
+    clearLastMarkdown: vi.fn(async () => undefined),
   };
 });
 
@@ -26,7 +28,10 @@ vi.mock("wxt/utils/define-background", () => ({ defineBackground: (main: () => v
 vi.mock("wxt/browser", () => ({
   browser: {
     storage: { session: { setAccessLevel: async () => undefined } },
-    runtime: { onInstalled: { addListener: (l: () => void) => fake.listeners.installed.push(l) } },
+    runtime: {
+      onInstalled: { addListener: (l: () => void) => fake.listeners.installed.push(l) },
+      onStartup: { addListener: (l: () => void) => fake.listeners.startup.push(l) },
+    },
     downloads: { onChanged: { addListener: (l: (delta: object) => void) => fake.listeners.downloads.push(l) } },
     commands: { onCommand: { addListener: (l: (command: string) => void) => fake.listeners.command.push(l) } },
     alarms: { onAlarm: { addListener: (l: (alarm: { name: string }) => void) => fake.listeners.alarms.push(l) } },
@@ -37,7 +42,7 @@ vi.mock("wxt/browser", () => ({
   },
 }));
 vi.mock("../messages", () => ({ listenFor: fake.listenFor }));
-vi.mock("../state-store", () => ({ readState: async () => ({ status: "idle" }) }));
+vi.mock("../state-store", () => ({ readState: async () => ({ status: "idle" }), clearLastMarkdown: fake.clearLastMarkdown }));
 vi.mock("./site-scripts", () => ({ syncRegisteredSiteScripts: async () => undefined }));
 vi.mock("./content-scripts", () => ({ attachToOpenTabs: async () => [], attachToTab: async () => ({ status: "attached" }) }));
 vi.mock("./commands", () => ({
@@ -63,6 +68,7 @@ describe("service worker startup", () => {
     expect(fake.listenFor).toHaveBeenCalledWith("background", expect.any(Function));
     expect(fake.listeners.command).toHaveLength(1);
     expect(fake.listeners.installed).toHaveLength(1);
+    expect(fake.listeners.startup).toHaveLength(1);
     expect(fake.listeners.downloads).toHaveLength(1);
     expect(fake.listeners.alarms).toHaveLength(1);
     // Enabling or removing a site (optional host permissions) re-registers its content scripts.
@@ -75,5 +81,10 @@ describe("service worker startup", () => {
     expect(fake.toggleRecording).not.toHaveBeenCalled();
     fake.finishRecovery?.();
     await vi.waitFor(() => expect(fake.toggleRecording).toHaveBeenCalledTimes(1));
+  });
+
+  it("forgets the last Markdown when the browser starts, like storage.session does", () => {
+    fake.listeners.startup[0]?.();
+    expect(fake.clearLastMarkdown).toHaveBeenCalledTimes(1);
   });
 });

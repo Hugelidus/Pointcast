@@ -31,6 +31,11 @@ describe("enabled sites", () => {
     expect(enabledSitePatterns(undefined)).toEqual([]);
   });
 
+  it("never include a wildcard grant from Chrome's own Site access menu", () => {
+    const granted = ["<all_urls>", "*://*/*", "https://*/*", "*://*.example.com/*", "https://shop.example.com/*"];
+    expect(enabledSitePatterns(granted)).toEqual(["https://shop.example.com/*"]);
+  });
+
   it("cover their exact host only, also when Chrome reports the grant per scheme", () => {
     const sites = ["https://example.com/*"];
     expect(enabledSiteFor("https://example.com/a", sites)).toBe("https://example.com/*");

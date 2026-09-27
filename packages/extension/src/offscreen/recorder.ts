@@ -137,6 +137,7 @@ export class Recorder {
       sessionId,
       durationMs,
       pendingMs: live ? live.pendingMs(durationMs) : durationMs,
+      modelLoaded: live?.modelLoaded ?? false,
       eventCount: events.length,
     };
   }

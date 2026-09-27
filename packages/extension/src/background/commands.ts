@@ -227,15 +227,20 @@ async function askRecorderToStop(state: RecorderState): Promise<CommandResult> {
     if (current.status === "stopping" && current.sessionId === result.sessionId && current.processing) {
       const stats = await readStats();
       const { startedAt, firstRun } = current.processing;
+      // With live transcription the first run's download may be over by Stop; no report would
+      // then ever move the popup past "Downloading the speech model".
+      const downloading = firstRun && !result.modelLoaded;
       await setState({
         ...current,
         status: "processing",
         processing: {
           ...current.processing,
           audioMs: result.durationMs,
-          stage: firstRun ? "downloading-model" : "transcribing",
-          // Only the audio live transcription has not done yet is left to wait for.
-          estimatedEnd: startedAt + processingEstimateMs(result.pendingMs, stats.speed, firstRun),
+          stage: downloading ? "downloading-model" : "transcribing",
+          // Only the audio live transcription has not done yet is left to wait for, and no model
+          // load when it is loaded already (on a first run, the download is shown in MB instead).
+          estimatedEnd:
+            startedAt + processingEstimateMs(result.pendingMs, stats.speed, firstRun || result.modelLoaded),
         },
       });
     }
@@ -301,7 +306,18 @@ export async function finishProcessing(sessionId: string, result: ProcessingResu
     return { ok: true };
   }
 
-  const pendingDownloads = await startSessionDownloads(sessionId, result.files);
+  let pendingDownloads: number[];
+  try {
+    pendingDownloads = await startSessionDownloads(sessionId, result.files);
+  } catch (error) {
+    // Still answered { ok: true }: a retried report would start every download again (duplicate
+    // "session (1).md" files) and then leave the state busy until the processing alarm.
+    await endProcessing();
+    const message = `Saving session ${sessionId} failed: ${errorMessage(error)}`;
+    await setState(idle(state, { error: message, lastResult: endedNow(state) }));
+    await announce(false, "pointcast: saving failed", message);
+    return { ok: true };
+  }
   if (result.markdown !== undefined) await writeLastMarkdown(result.markdown);
   if (result.timings) {
     const stats = await readStats();

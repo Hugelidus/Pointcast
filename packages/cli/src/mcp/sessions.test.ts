@@ -64,6 +64,12 @@ describe("mcp sessions tools", () => {
     });
   });
 
+  describe("resolveSessionDirById rejects ids that leave the sessions folder", () => {
+    it.each(["..", ".", "", "../other", "a/../../b", "..\\other", "C:\\Windows", "/etc"])("%j", async (id) => {
+      await expect(resolveSessionDirById({ dirFlag: base }, id)).rejects.toThrow("is not a session id");
+    });
+  });
+
   describe("getSession", () => {
     it("renders session.md from session.json + words.json when it is missing on disk", async () => {
       const dir = join(base, "2026-01-02_09-00-00");

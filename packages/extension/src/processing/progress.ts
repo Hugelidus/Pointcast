@@ -47,11 +47,12 @@ export function transcriptionEstimateMs(audioMs: number, speed: SpeedStats): num
 }
 
 /**
- * The whole job, from Stop. On the first run the model download cannot be estimated (it depends
- * on the network), so it is left out: the popup and the pill show that stage in MB instead.
+ * The whole job, from Stop. `withoutLoad` leaves the model load out: on the first run the
+ * download cannot be estimated (it depends on the network; the popup and the pill show that stage
+ * in MB instead), and live transcription may have loaded the model during the recording.
  */
-export function processingEstimateMs(audioMs: number, speed: SpeedStats, firstRun: boolean): number {
-  return FIXED_MS + (firstRun ? 0 : speed.loadMs) + transcriptionEstimateMs(audioMs, speed);
+export function processingEstimateMs(audioMs: number, speed: SpeedStats, withoutLoad: boolean): number {
+  return FIXED_MS + (withoutLoad ? 0 : speed.loadMs) + transcriptionEstimateMs(audioMs, speed);
 }
 
 /** Below 100 %, whatever the clock says: done means the files are saved, not the estimate. */

@@ -20,14 +20,15 @@ import { syncRegisteredSiteScripts } from "../background/site-scripts";
 import { appendE2eRecord } from "../background/e2e-records";
 import { listenFor } from "../messages";
 import { TOGGLE_RECORDING_COMMAND, UNDO_EVENT_COMMAND } from "../shortcut";
-import { readState } from "../state-store";
+import { clearLastMarkdown, readState } from "../state-store";
 
 export default defineBackground(() => {
   // Every listener is registered synchronously at startup: when Chrome wakes a stopped
   // service worker for an event, only listeners added in the first turn receive it (D6).
 
   // Content scripts cannot read chrome.storage.session by default. They need the recorder
-  // status (not secret) to show the REC indicator and follow changes without polling.
+  // status (not secret) to show the REC indicator and follow changes without polling. The access
+  // covers the whole area, so nothing secret goes there: the last Markdown lives in the Cache API.
   void browser.storage.session.setAccessLevel({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" });
 
   // Handlers that change the recorder state run one at a time (serial.ts). The repair of a state
@@ -86,11 +87,18 @@ export default defineBackground(() => {
   // case an update dropped them.
   browser.runtime.onInstalled.addListener(() => {
     void syncRegisteredSiteScripts().then(attachToOpenTabs);
+    void clearLastMarkdown().catch(() => undefined);
+  });
+
+  // The last Markdown is kept on disk (state-store.ts) but, like storage.session, must not
+  // outlive the browser session or the extension version that made it.
+  browser.runtime.onStartup.addListener(() => {
+    void clearLastMarkdown().catch(() => undefined);
   });
 
   // A site was enabled from the popup (or disabled there or in Chrome's "Site access" menu):
   // register the content scripts for the new list, then attach to its open tabs so the page the
-  // user is on is captured without a reload. Handled here rather than in the popup, because
+  // user is on is captured without a reload. Syncs run one at a time (site-scripts.ts). Handled here rather than in the popup, because
   // Chrome's permission prompt may close the popup before its request resolves (D8 note).
   const onSitesChanged = () => void syncRegisteredSiteScripts().then(attachToOpenTabs);
   browser.permissions.onAdded.addListener(onSitesChanged);

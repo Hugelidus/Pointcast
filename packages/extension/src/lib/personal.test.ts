@@ -2,7 +2,7 @@
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { describeElement } from "./describe";
-import { redactPersonalText } from "./personal";
+import { redactPersonalText, redactPersonalUrl } from "./personal";
 
 describe("redactPersonalText", () => {
   it.each([
@@ -21,12 +21,32 @@ describe("redactPersonalText", () => {
 
   it.each([
     "Orders on 2026-09-27 at 18:30:05",
+    "Placed 2026-09-27 18:30",
+    "Placed 27/09/2026 18:30:05",
+    "Placed 27.09.2026 9:05",
     "Total: 1,234.56 EUR",
     "Quantity 12, page 3 of 40",
     "internationalization and accessibility",
     "Order #12345678",
   ])("keeps ordinary text: %j", (input) => {
     expect(redactPersonalText(input)).toBe(input);
+  });
+});
+
+describe("redactPersonalUrl", () => {
+  it("redacts emails, phones and IBANs in the path and query, escaped or not", () => {
+    expect(redactPersonalUrl("https://crm.example.com/customers?email=bob%40example.com&phone=612345678")).toBe(
+      "https://crm.example.com/customers?email=[redacted]&phone=[redacted]",
+    );
+    expect(redactPersonalUrl("https://shop.example.com/orders/ES9121000418450200051332")).toBe(
+      "https://shop.example.com/orders/[redacted]",
+    );
+  });
+
+  it("returns a URL with nothing personal unchanged, escapes included", () => {
+    for (const url of ["https://example.com/search?q=caf%C3%A9%20bar&page=2", "https://example.com/100%", "https://example.com/2026/09/27/"]) {
+      expect(redactPersonalUrl(url)).toBe(url);
+    }
   });
 });
 

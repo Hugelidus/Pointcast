@@ -272,6 +272,23 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 - The extension reads a configurable list of attributes holding `file:line[:col]`, starting with `data-source`, from the element or its **nearest ancestor**, and records the distance (`Toolbar.tsx:12 (ancestor +2)`).
 - Phase 2 first adds support for attributes injected by existing dev plugins (after verifying their exact format), and only writes our own injectors where nothing exists (e.g. server-side templates without a bundler).
 
+*Note 2026-09-27 (code pointer: `renderedBy`, `resolved` and one resolver).* [Stage 0](eval/stage0-code-pointer-2026-09-27.md) tested adding a *code pointer* to each element. The winning variant, P-chain-repo, adds the chain of app components that rendered the element plus a small repo lookup. It got 44/45 with 39.9 k input tokens per run, against 43/45 and 93.7 k for the plain `requests` spec (−57 %). The chain alone failed the bar: in 2 of 6 runs the agent edited the shared sidebar component (`nav-group.tsx`) instead of the sidebar data. The lookup's line into `sidebar-data.ts` prevented that. What was built from it:
+- **Contract.** `ElementInfo.renderedBy` is the chain, read from dev-mode data. `ElementInfo.resolved` is the lookup's result. Both are described in [session-format.md](session-format.md#elementinfo).
+- **One resolver for every route.** `packages/core/src/resolve/` is pure. File access is injected as a `SourceReader` (`read(path)` of a project-relative path returns its contents or `undefined`), so the CLI and MCP server (local repo), the extension (dev server) and GitHub all run the same rules. `projectMatch` reports when none of the chain files can be read: the session is probably from another project, and a route can say so.
+- **Lookup rules, as tested** (keep them unless an evaluation says otherwise):
+  1. Only the chain files are searched, never the whole project.
+  2. The element's literal: the selected text, else the visible text, then its word runs between numbers ("Active Now" in "Active Now +573"). Written as a code literal (between quotes, `>`/`<` or spaces) exactly once in exactly one chain file → `text at:`. Written more than once → nothing, and no further step.
+  3. Else its label, once → `text at:`.
+  4. Else its link's href (not `#…`), once across the chain files and the data modules (`.ts`, `.js`, `.json`…) they import directly. One hop only, through relative imports and the `@/`, `~/` and `$lib` aliases. The result points at the element's text next to the href → `data at:` (the Chats badge: `sidebar-data.ts:73`, `badge: '3'`).
+  5. Otherwise nothing. Silence beats a wrong location: "Users" is written twice in `Dashboard.svelte`, and a guess would point at the wrong card.
+- **Chain rules**, applied in core so the renderer and the resolver see the same chain:
+  - library and generated frames are dropped, and their package names the next frame (`flowbite-svelte <TabItem>`);
+  - consecutive frames in the same file collapse to the innermost one **before** the cap of 3. This decided the Chats badge: uncollapsed, the chain never leaves `nav-group.tsx`, so no chain file imports the data;
+  - at most 3 frames.
+- **Rendering.** One `code:` line in Stage 0's wording, then the `text at:` / `data at:` lines, after `find:`. The classic appendix gets the same lines. Without `renderedBy` the spec is byte-identical to before. Two wordings are new and were not tested with agents: `data at:` (Stage 0 wrote `text at:` for the data file too), and `inside` instead of `at` on the first frame when it is the element's own tag in a shared component, that is, when the lookup found the literal outside that file (`` `<a>` inside `More.svelte:18` ← `<More>` at `ChartWidget.svelte:27` ``). Check both in the product re-run that Stage 0's recommendation asks for.
+- **Safety.** `renderedBy` is page-controlled dev data, and a session folder can come from someone else. The resolver never passes a reader a path with `..`, a URL scheme or a drive letter. Readers should still confine reads to their root.
+- **Checked on the real apps.** With Stage 0's chains as `renderedBy`, the resolver reproduces all 15 of Stage 0's lookups on the three evaluation apps (11 locations, 4 silent). The rendered specs match the P-chain-repo prompts except for the two new wordings.
+
 ## D10. Tooling and conventions
 
 - TypeScript everywhere; pnpm workspaces; WXT for the extension (manifest generation, auto-reload, store packaging); Vitest for tests.

@@ -1,0 +1,209 @@
+import { describe, expect, it } from "vitest";
+import type { CapturedEvent, CodeFrame, ElementInfo, SessionFile } from "../schema";
+import { codeChain } from "./chain";
+import { FLOWBITE, SHADCN, memoryReader } from "./eval-fixtures";
+import { cachingReader, projectMatch, resolveElement, resolveSession } from "./resolve";
+
+/** Elements as the extension recorded them in the evaluation (eval/.runs/sessions), plus a chain. */
+function el(tag: string, text: string, renderedBy: CodeFrame[] | undefined, extra: Partial<ElementInfo> = {}): ElementInfo {
+  return {
+    tag,
+    text,
+    selector: `${tag}:nth-of-type(1)`,
+    selectorUnique: true,
+    path: `main › ${tag}`,
+    html: `<${tag}>${text}</${tag}>`,
+    ...(renderedBy ? { renderedBy } : {}),
+    ...extra,
+  };
+}
+
+const DASHBOARD = "src/routes/utils/dashboard/Dashboard.svelte";
+const PAGE = "src/routes/(sidebar)/+page.svelte";
+const FLOWBITE_LIB = "node_modules/.pnpm/flowbite-svelte@1.28.1_rollup@4.53.2_svelte@5.43.10_tailwindcss@4.1.17/node_modules/flowbite-svelte/dist";
+
+/** «Sales Report» in the "$45,385 · Sales this week" card: the shared More, instance in ChartWidget. */
+const SALES_REPORT = el(
+  "a",
+  "Sales Report",
+  [
+    { file: "src/lib/More.svelte", line: 18 },
+    { component: "More", file: "src/lib/ChartWidget.svelte", line: 27 },
+    { component: "ChartWidget", file: DASHBOARD, line: 112 },
+  ],
+  { html: '<a href="#top">Sales Report <svg/></a>', context: "$45,385 · Sales this week" },
+);
+
+/** The same shared More link in the other card, "Sales by category · Desktop PC". */
+const SALES_REPORT_2 = el(
+  "a",
+  "Sales Report",
+  [
+    { file: "src/lib/More.svelte", line: 18 },
+    { component: "More", file: "src/lib/CategorySalesReport.svelte", line: 41 },
+    { component: "CategorySalesReport", file: DASHBOARD, line: 158 },
+  ],
+  { html: '<a href="#top">Sales Report <svg/></a>', context: "Sales by category · Desktop PC" },
+);
+
+/** The subtitle: rendered by flowbite-svelte's P inside ChartWidget, written where ChartWidget is used. */
+const SALES_THIS_WEEK = el("p", "Sales this week", [
+  { component: "P", file: "src/lib/ChartWidget.svelte", line: 19 },
+  { component: "ChartWidget", file: DASHBOARD, line: 112 },
+  { component: "Dashboard", file: PAGE, line: 14 },
+]);
+
+/** The second of two identical «Users» cards. */
+const USERS = el("h5", "Users", [
+  { component: "Heading", file: "src/lib/ProductMetricCard.svelte", line: 11 },
+  { component: "ProductMetricCard", file: DASHBOARD, line: 133 },
+  { component: "Dashboard", file: PAGE, line: 14 },
+]);
+
+/**
+ * The Chats badge, as React's owner chain gives it: before collapsing, three frames sit in the
+ * shared nav-group.tsx (Badge, NavBadge, SidebarMenuLink).
+ */
+const CHATS_BADGE = el(
+  "span",
+  "3",
+  [
+    { file: "src/components/ui/badge.tsx", line: 37 },
+    { component: "Badge", file: "src/components/layout/nav-group.tsx", line: 62 },
+    { component: "NavBadge", file: "src/components/layout/nav-group.tsx", line: 77 },
+    { component: "SidebarMenuLink", file: "src/components/layout/nav-group.tsx", line: 47 },
+    { component: "NavGroup", file: "src/components/layout/app-sidebar.tsx", line: 28 },
+  ],
+  { selector: 'a[href="/chats"] > span:nth-of-type(2)', html: "<span>3</span>", component: { framework: "react", name: "Badge" } },
+);
+
+function session(elements: ElementInfo[]): SessionFile {
+  return {
+    schemaVersion: 2,
+    id: "2026-09-27_06-00-00",
+    startedAt: "2026-09-27T04:00:00.000Z",
+    t0: 1790000000000,
+    durationMs: 30000,
+    recorder: { extensionVersion: "0.1.0", userAgent: "test" },
+    events: elements.map((element, i): CapturedEvent => ({
+      id: `e${i + 1}`,
+      gesture: "point",
+      tStart: i * 1000,
+      tEnd: i * 1000,
+      url: "http://127.0.0.1:5544/",
+      element,
+    })),
+  };
+}
+
+describe("resolveElement (Stage 0 rules on the eval apps)", () => {
+  it("finds the Sales Report link where its instance passes the text, not in the shared More", async () => {
+    expect(await resolveElement(SALES_REPORT, memoryReader(FLOWBITE), "repo")).toEqual([
+      { kind: "text", file: "src/lib/ChartWidget.svelte", line: 27, via: "repo" },
+    ]);
+  });
+
+  it("finds the Sales this week subtitle in Dashboard.svelte:112, not in ChartWidget", async () => {
+    expect(await resolveElement(SALES_THIS_WEEK, memoryReader(FLOWBITE), "dev-server")).toEqual([
+      { kind: "text", file: DASHBOARD, line: 112, via: "dev-server" },
+    ]);
+  });
+
+  it("tells apart two instances of a shared component by their chains", async () => {
+    const reader = memoryReader(FLOWBITE);
+    const [first] = await resolveElement(SALES_REPORT, reader, "repo");
+    const [second] = await resolveElement(SALES_REPORT_2, reader, "repo");
+    expect(first.file).toBe("src/lib/ChartWidget.svelte");
+    expect(second).toEqual({ kind: "text", file: "src/lib/CategorySalesReport.svelte", line: 41, via: "repo" });
+  });
+
+  it("says nothing when the literal is written twice (the duplicate Users card)", async () => {
+    expect(await resolveElement(USERS, memoryReader(FLOWBITE), "repo")).toEqual([]);
+  });
+
+  it("follows one import into the sidebar data for the Chats badge, via the link's href", async () => {
+    const reader = memoryReader(SHADCN);
+    expect(await resolveElement(CHATS_BADGE, reader, "github")).toEqual([
+      { kind: "data", file: "src/components/layout/data/sidebar-data.ts", line: 73, via: "github" },
+    ]);
+    // Only the chain files and what they import one hop away were read: never a project search.
+    expect(reader.reads).toContain("src/components/layout/data/sidebar-data.ts");
+    expect(reader.reads.every((path) => path.startsWith("src/components/") || path.startsWith("src/lib/"))).toBe(true);
+  });
+
+  it("reaches the data only because same-file frames collapse before the 3-frame cap", async () => {
+    expect(codeChain(CHATS_BADGE).map((frame) => `${frame.file}:${frame.line}`)).toEqual([
+      "src/components/ui/badge.tsx:37",
+      "src/components/layout/nav-group.tsx:62",
+      "src/components/layout/app-sidebar.tsx:28",
+    ]);
+    // A chain cut to 3 frames before collapsing never leaves nav-group.tsx, so nothing imports the data.
+    const cutEarly = { ...CHATS_BADGE, renderedBy: CHATS_BADGE.renderedBy!.slice(0, 3) };
+    expect(await resolveElement(cutEarly, memoryReader(SHADCN), "repo")).toEqual([]);
+  });
+
+  it("uses the selected text of a selection, the label, and reads nothing without a chain", async () => {
+    const paragraph = el("p", "Sales this week and more", SALES_THIS_WEEK.renderedBy);
+    expect(await resolveElement(paragraph, memoryReader(FLOWBITE), "repo", "Sales this week")).toEqual([
+      { kind: "text", file: DASHBOARD, line: 112, via: "repo" },
+    ]);
+    const tab = el("button", "", [{ component: "Stats", file: DASHBOARD, line: 113 }], { label: "Top products" });
+    expect(await resolveElement(tab, memoryReader(FLOWBITE), "repo")).toEqual([
+      { kind: "text", file: DASHBOARD, line: 78, via: "repo" },
+    ]);
+    const reader = memoryReader(FLOWBITE);
+    expect(await resolveElement(el("a", "Sales Report", undefined), reader, "repo")).toEqual([]);
+    expect(reader.reads).toEqual([]);
+  });
+
+  it("never asks the reader for a path outside the project", async () => {
+    const reader = memoryReader({});
+    const outside = el("a", "x", [
+      { file: "../../.ssh/id_rsa" },
+      { component: "A", file: "src/../../secret.ts" },
+      { component: "B", file: "https://example.com/src/App.tsx" },
+    ]);
+    expect(await resolveElement(outside, reader, "repo")).toEqual([]);
+    expect(reader.reads).toEqual([]);
+  });
+});
+
+describe("resolveSession and projectMatch", () => {
+  it("fills resolved on a copy of the session and leaves the input untouched", async () => {
+    const input = session([SALES_REPORT, USERS, el("h1", "Dashboard", undefined)]);
+    const snapshot = JSON.stringify(input);
+    const out = await resolveSession(input, memoryReader(FLOWBITE), "repo");
+    expect(JSON.stringify(input)).toBe(snapshot);
+    expect(out.events[0].element.resolved).toEqual([{ kind: "text", file: "src/lib/ChartWidget.svelte", line: 27, via: "repo" }]);
+    expect(out.events[1].element).not.toHaveProperty("resolved");
+    expect(out.events[2]).toBe(input.events[2]);
+  });
+
+  it("reports another project when none of the chain files can be read, and keeps what was resolved", async () => {
+    const earlier = { ...SALES_REPORT, resolved: [{ kind: "text" as const, file: "src/lib/ChartWidget.svelte", line: 27, via: "dev-server" as const }] };
+    const input = session([earlier, SALES_THIS_WEEK]);
+    const elsewhere = memoryReader(SHADCN);
+    expect(await projectMatch(input, elsewhere)).toEqual({
+      matches: false,
+      files: ["src/lib/More.svelte", "src/lib/ChartWidget.svelte", DASHBOARD, PAGE],
+      readable: [],
+    });
+    const out = await resolveSession(input, elsewhere, "repo");
+    expect(out.events[0].element.resolved).toEqual(earlier.resolved);
+    expect(out.events[1].element).not.toHaveProperty("resolved");
+
+    const failing = { read: async () => Promise.reject(new Error("404")) };
+    expect((await projectMatch(input, failing)).matches).toBe(false);
+    expect((await projectMatch(input, memoryReader(FLOWBITE))).matches).toBe(true);
+    expect((await projectMatch(session([el("h1", "Dashboard", undefined)]), elsewhere)).matches).toBeUndefined();
+  });
+
+  it("reads each file once through a caching reader", async () => {
+    const reader = memoryReader(FLOWBITE);
+    const cached = cachingReader(reader);
+    const input = session([SALES_REPORT, SALES_THIS_WEEK, USERS]);
+    await projectMatch(input, cached);
+    await resolveSession(input, cached, "repo");
+    expect(reader.reads.length).toBe(new Set(reader.reads).size);
+  });
+});

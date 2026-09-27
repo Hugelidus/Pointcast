@@ -24,6 +24,15 @@ export {
   type Placement,
 } from "./fuse";
 export {
+  cachingReader,
+  projectMatch,
+  resolveElement,
+  resolveSession,
+  type ProjectMatch,
+  type SourceReader,
+  type SourceVia,
+} from "./resolve/resolve";
+export {
   DEFAULT_RENDER_OPTIONS,
   estimateTokens,
   renderMarkdown,

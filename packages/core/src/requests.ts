@@ -1,3 +1,4 @@
+import { codePointerLines } from "./code-pointer";
 import { elementKey, elementText, urlLabel } from "./describe";
 import { htmlAddsInformation, htmlSnippet, searchHints, stylesLine } from "./element-hints";
 import type { Placement } from "./fuse";
@@ -230,6 +231,8 @@ function identification(event: CapturedEvent): string[] {
   const lines: string[] = [];
   const hints = searchHints(element);
   if (hints.length > 0) lines.push(`find: ${hints.join(" · ")}`);
+  // After find:, where Stage 0 placed them; nothing for sessions without renderedBy/resolved.
+  lines.push(...codePointerLines(element));
   lines.push(`in: ${codeSpan(element.path)}`);
   // A selector is the last resort (it is often nth-of-type soup): only when nothing above names it.
   if (hints.length === 0 && elementText(element) === "") {

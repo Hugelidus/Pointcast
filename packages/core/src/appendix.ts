@@ -1,3 +1,4 @@
+import { codePointerLines } from "./code-pointer";
 import { elementKey, elementText, eventText, formatClock, fullSource } from "./describe";
 import type { Placement } from "./fuse";
 import { trimHtml } from "./html-trim";
@@ -53,6 +54,7 @@ export function renderAppendix(
       const ancestor = distance > 0 ? ` (ancestor +${distance})` : "";
       lines.push(`- source: ${codeSpan(fullSource(element.source))}${ancestor}`);
     }
+    lines.push(...codePointerLines(element).map((line) => `- ${line}`));
     lines.push(`- url: ${codeSpan(first.url)}`);
     if (element.label) lines.push(`- label: «${inlineText(element.label)}»`);
     if (element.hint) lines.push(`- hint: «${inlineText(element.hint)}»`);

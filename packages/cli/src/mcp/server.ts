@@ -1,10 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import path from "node:path";
 import { z } from "zod";
 import { CliError } from "../errors";
 import type { ResolveSessionsBaseOptions } from "../process/discover";
 import { getElement } from "./get-element";
-import { getSession, listSessions, resolveSessionDirById } from "./sessions";
+import { getSession, listSessions, resolveSessionDirById, type RepoOption } from "./sessions";
 
 /** Text-only tool result, the shape every tool below returns. */
 function text(value: unknown) {
@@ -18,14 +19,33 @@ function toolError(error: unknown) {
   throw error;
 }
 
+export interface ServerOptions extends ResolveSessionsBaseOptions {
+  /**
+   * Project folder to resolve code pointers in when a tool call names none: `--repo`, else
+   * CLAUDE_PROJECT_DIR (Claude Code sets it for the servers it starts, which may run in another
+   * directory: plugin and user-scope servers start in ~/.claude), else the working directory.
+   */
+  repoRoot: string;
+}
+
+const repoArgument = z
+  .string()
+  .optional()
+  .describe(
+    "Absolute path of the project the recording was made on, to find its code locations in. " +
+      "Default: the project this server was started for.",
+  );
+
 /**
  * `pointcast mcp`'s 3 read-only tools, all built on the same session discovery `pointcast
  * process` uses (`--dir` / `POINTCAST_DIR` / `<Downloads>/pointcast`, D2/session-format.md).
  * Read-only by design: an MCP client is a coding agent, and this tool exists so it can look up
  * what a pointcast recording captured — not to transcribe or re-run anything.
  */
-export function createServer(base: ResolveSessionsBaseOptions): McpServer {
+export function createServer(options: ServerOptions): McpServer {
   const server = new McpServer({ name: "pointcast", version: "0.0.0" });
+  const repoFor = (repo: string | undefined): RepoOption["repo"] =>
+    repo === undefined ? { root: options.repoRoot, explicit: false } : { root: path.resolve(options.repoRoot, repo), explicit: true };
 
   server.registerTool(
     "list_sessions",
@@ -35,7 +55,7 @@ export function createServer(base: ResolveSessionsBaseOptions): McpServer {
     },
     async ({ limit }) => {
       try {
-        return text(await listSessions(base, limit ?? 20));
+        return text(await listSessions(options, limit ?? 20));
       } catch (error) {
         return toolError(error);
       }
@@ -47,15 +67,17 @@ export function createServer(base: ResolveSessionsBaseOptions): McpServer {
     {
       description:
         "Get a session's Markdown spec (session.md), rendering it from session.json + words.json if it " +
-        'is not on disk yet. Pass "latest" for the most recent session.',
-      inputSchema: { id: z.string().describe('Session id (the folder name), or "latest".') },
+        'is not on disk yet. Pass "latest" for the most recent session. Code locations are resolved ' +
+        "against the project's source when the recording has them.",
+      inputSchema: { id: z.string().describe('Session id (the folder name), or "latest".'), repo: repoArgument },
     },
-    async ({ id }) => {
+    async ({ id, repo }) => {
       try {
-        const dir = await resolveSessionDirById(base, id);
-        const result = await getSession(dir);
+        const dir = await resolveSessionDirById(options, id);
+        const result = await getSession(dir, { repo: repoFor(repo) });
         return text(
-          `# ${result.session.id}\n\n${result.summaryLine} · ${result.chars} chars · ~${result.tokens} tokens\n\n---\n\n${result.markdown}`,
+          (result.warning ? `${result.warning}\n\n` : "") +
+            `# ${result.session.id}\n\n${result.summaryLine} · ${result.chars} chars · ~${result.tokens} tokens\n\n---\n\n${result.markdown}`,
         );
       } catch (error) {
         return toolError(error);
@@ -70,12 +92,15 @@ export function createServer(base: ResolveSessionsBaseOptions): McpServer {
       inputSchema: {
         id: z.string().describe('Session id (the folder name), or "latest".'),
         eventId: z.string().describe('Event id within the session, e.g. "e3".'),
+        repo: repoArgument,
       },
     },
-    async ({ id, eventId }) => {
+    async ({ id, eventId, repo }) => {
       try {
-        const dir = await resolveSessionDirById(base, id);
-        return text(await getElement(dir, eventId));
+        const dir = await resolveSessionDirById(options, id);
+        const result = await getElement(dir, eventId, { repo: repoFor(repo) });
+        const details = JSON.stringify(result.event, null, 2);
+        return text(result.warning ? `${result.warning}\n\n${details}` : details);
       } catch (error) {
         return toolError(error);
       }
@@ -86,7 +111,7 @@ export function createServer(base: ResolveSessionsBaseOptions): McpServer {
 }
 
 /** Connects the server to stdio and never resolves (the client disconnecting ends the process). */
-export async function runMcpServer(base: ResolveSessionsBaseOptions): Promise<void> {
-  const server = createServer(base);
+export async function runMcpServer(options: ServerOptions): Promise<void> {
+  const server = createServer(options);
   await server.connect(new StdioServerTransport());
 }

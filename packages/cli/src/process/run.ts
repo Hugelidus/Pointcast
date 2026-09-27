@@ -3,6 +3,7 @@ import path from "node:path";
 import { estimateTokens, fuse, renderMarkdown, type RenderFormat, type SessionFile, type WordsFile } from "@pointcast/core";
 import { readAudioSamples } from "../audio/read-audio";
 import { CliError } from "../errors";
+import { resolveWithRepo, type LocalResolution } from "../resolve/local";
 import { createEngine, type EngineName } from "../transcribe";
 import { readSessionFile } from "./session-file";
 import { buildInitialPrompt } from "./prompt";
@@ -22,6 +23,11 @@ export interface ProcessOptions {
   toStdout: boolean;
   /** `--format`: passed straight through to renderMarkdown (RenderFormat; default "requests"). */
   format?: RenderFormat;
+  /**
+   * Project folder to resolve the recording's code pointers in before rendering (route 1):
+   * `--repo`, explicit, or the user's current directory, a guess. Omitted: no resolution.
+   */
+  repo?: { root: string; explicit: boolean };
 }
 
 export interface ProcessResult {
@@ -36,6 +42,8 @@ export interface ProcessResult {
   tokens: number;
   summary: ReturnType<typeof summarizeFusion>;
   summaryLine: string;
+  /** Set when `repo` was given: what resolution did, for the one stderr line index.ts prints. */
+  resolution?: LocalResolution;
 }
 
 /**
@@ -55,7 +63,9 @@ export async function runProcess(options: ProcessOptions): Promise<ProcessResult
   const words = cached ?? (await transcribe(sessionDir, session, options));
   if (transcribed) await writeWordsFile(sessionDir, words);
 
-  const markdown = renderMarkdown(session, words, options.format ? { format: options.format } : {});
+  // Resolved locations are render-time data: session.json stays exactly as it was recorded.
+  const resolution = options.repo ? await resolveWithRepo(session, options.repo.root, options.repo) : undefined;
+  const markdown = renderMarkdown(resolution?.session ?? session, words, options.format ? { format: options.format } : {});
   // renderMarkdown runs fuse() internally (with the same defaults) to place events in the
   // transcript; it has no way to hand those placements back out, so this recomputes them —
   // cheap for a session's worth of events, and deterministic, so the counts always match what
@@ -81,6 +91,7 @@ export async function runProcess(options: ProcessOptions): Promise<ProcessResult
     tokens: estimateTokens(markdown),
     summary,
     summaryLine: formatFusionSummary(summary),
+    ...(resolution ? { resolution } : {}),
   };
 }
 

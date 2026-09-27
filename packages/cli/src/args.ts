@@ -23,8 +23,21 @@ export type CliCommand =
       toStdout: boolean;
       noCopy?: boolean;
       format?: RenderFormat;
+      /** --repo: project folder to resolve code pointers in (default: the current directory). */
+      repo?: string;
     } & EngineChoice)
-  | { command: "mcp"; dir?: string };
+  | { command: "mcp"; dir?: string; repo?: string }
+  | {
+      command: "issue";
+      target?: string;
+      dir?: string;
+      /** --repo owner/name on GitHub. */
+      repo: string;
+      ref?: string;
+      /** create: open the issue through the API; dry-run: print it; open: prefilled issues/new URL. */
+      mode: "create" | "dry-run" | "open";
+      format?: RenderFormat;
+    };
 
 /**
  * Turns argv (without the node and script paths) into a command. Pure, so the whole command
@@ -47,6 +60,10 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
         stdout: { type: "boolean", default: false },
         "no-copy": { type: "boolean", default: false },
         format: { type: "string" },
+        repo: { type: "string" },
+        ref: { type: "string" },
+        "dry-run": { type: "boolean", default: false },
+        open: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -102,10 +119,27 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
         // assert the full parsed object with toEqual, so an always-present field would break them.
         ...(values["no-copy"] ? { noCopy: true } : {}),
         ...(values.format !== undefined ? { format: values.format } : {}),
+        ...(values.repo !== undefined ? { repo: values.repo } : {}),
         ...choice,
       };
     case "mcp":
-      return { command, ...(values.dir !== undefined ? { dir: values.dir } : {}) };
+      return {
+        command,
+        ...(values.dir !== undefined ? { dir: values.dir } : {}),
+        ...(values.repo !== undefined ? { repo: values.repo } : {}),
+      };
+    case "issue":
+      if (values.repo === undefined) throw new CliError('issue needs --repo owner/name (the GitHub repository to file it in).');
+      if (values["dry-run"] && values.open) throw new CliError("Pass either --dry-run or --open, not both.");
+      return {
+        command,
+        ...(target !== undefined ? { target } : {}),
+        ...(values.dir !== undefined ? { dir: values.dir } : {}),
+        repo: values.repo,
+        ...(values.ref !== undefined ? { ref: values.ref } : {}),
+        mode: values["dry-run"] ? "dry-run" : values.open ? "open" : "create",
+        ...(values.format !== undefined ? { format: values.format } : {}),
+      };
     default:
       return { command: "usage", exitCode: 1 };
   }
@@ -130,21 +164,31 @@ export const USAGE = [
   "                                         --dir / POINTCAST_DIR / <Downloads>/pointcast.",
   "  mcp                                    Run a stdio MCP server exposing sessions read-only",
   "                                         (list_sessions, get_session, get_element).",
+  "  issue [session-dir] --repo owner/name  File the spec as a GitHub issue, with code locations",
+  "                                         resolved in that repo and linked to its source.",
   "",
   "Options:",
   "  --engine <local|openai>  Transcription backend (default: local)",
   "  --model <id>             Model id (engine-specific; default per engine)",
   "  --language <code>        Spoken language, e.g. es, en (default: POINTCAST_LANGUAGE, else detected)",
   "  --threads <n>            ONNX thread count (local engine only)",
-  "  --dir <path>             process/mcp: folder to find sessions in",
+  "  --dir <path>             process/mcp/issue: folder to find sessions in",
   "  --force                  process: re-transcribe even if words.json exists",
   "  --stdout                 process: write the Markdown to stdout instead of session.md",
   "  --no-copy                process: do not copy the Markdown to the clipboard",
   "                           (copying is skipped automatically with --stdout, or when no",
   "                           clipboard tool is found)",
-  "  --format <classic|requests>  process: Markdown style passed to the renderer (default: requests)",
+  "  --format <classic|requests>  process/issue: Markdown style passed to the renderer (default: requests)",
+  "  --repo <path>            process/mcp: project folder to resolve code locations in",
+  "                           (default: the current directory, when the recording's files are there)",
+  "  --repo <owner/name>      issue: GitHub repository to resolve in and file the issue in",
+  "  --ref <branch|tag|sha>   issue: version of the repository to read (default: its default branch)",
+  "  --dry-run                issue: print the title and body instead of creating the issue",
+  "  --open                   issue: print (and open) a prefilled github.com/…/issues/new link instead",
+  "                           of creating it through the API; needs no token",
   "  -h, --help               Show this help",
   "",
   "Environment: POINTCAST_DIR, POINTCAST_LANGUAGE; for --engine openai: POINTCAST_API_BASE,",
-  "POINTCAST_API_KEY (OPENAI_API_KEY is used only for api.openai.com).",
+  "POINTCAST_API_KEY (OPENAI_API_KEY is used only for api.openai.com); for issue: GITHUB_TOKEN",
+  "(else the token of the gh CLI, if logged in).",
 ].join("\n");

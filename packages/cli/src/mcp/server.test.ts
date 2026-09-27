@@ -1,42 +1,17 @@
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createServer } from "./server";
+import { connectClient } from "./test-transport";
 
 const FIXTURE = join(__dirname, "../../../../fixtures/sessions/e2e-es-v2");
 
 /**
- * The SDK ships a `StdioServerTransport` (real stdio) but no in-memory pair in this version, so
- * one client/server transport, linked by two callbacks, stands in for a real connection. This is
- * the one "smoke test beyond a plain unit test" the task asks for: it goes through the SDK's own
- * client, request/response framing and zod input validation, not just the tool functions.
+ * The one "smoke test beyond a plain unit test" the task asked for: it goes through the SDK's own
+ * client (test-transport.ts), request/response framing and zod input validation, not just the
+ * tool functions.
  */
-function linkedTransportPair(): [Transport, Transport] {
-  const a: Transport = {
-    start: async () => {},
-    close: async () => {
-      a.onclose?.();
-    },
-    send: async (message: JSONRPCMessage) => {
-      b.onmessage?.(message);
-    },
-  };
-  const b: Transport = {
-    start: async () => {},
-    close: async () => {
-      b.onclose?.();
-    },
-    send: async (message: JSONRPCMessage) => {
-      a.onmessage?.(message);
-    },
-  };
-  return [a, b];
-}
-
 describe("pointcast mcp server (smoke test)", () => {
   let base: string;
 
@@ -50,11 +25,8 @@ describe("pointcast mcp server (smoke test)", () => {
   });
 
   it("lists the 3 tools and can call each of them end-to-end over the wire protocol", async () => {
-    const server = createServer({ dirFlag: base });
-    const client = new Client({ name: "test-client", version: "0.0.0" });
-    const [clientTransport, serverTransport] = linkedTransportPair();
-
-    await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+    const server = createServer({ dirFlag: base, repoRoot: base });
+    const client = await connectClient(server);
 
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(["get_element", "get_session", "list_sessions"]);

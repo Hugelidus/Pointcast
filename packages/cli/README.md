@@ -21,11 +21,54 @@ pointcast process [session-dir]   Transcribe (if needed), fuse and render sessio
 pointcast transcribe <session-dir | file.wav>
                                    Write words.json from audio, on its own.
 pointcast mcp                      Run a stdio MCP server exposing sessions read-only.
+pointcast issue [session-dir] --repo owner/name
+                                   File the spec as a GitHub issue, linked to the code.
 ```
 
 `process` writes `session.md` next to the recording and copies it to the clipboard, ready to
 paste into a coding agent. Run `pointcast --help` for every flag (`--engine`, `--format`,
 `--stdout`, …).
+
+## Code locations
+
+When the recording was made on a dev build (React, Vue, Svelte), each pointed element carries the
+chain of components that rendered it. pointcast then looks the element's text up in those files
+and adds the line that holds it to the spec:
+
+```
+  - code: `<button>` at `src/components/ui/button.tsx:50` ← `<Button>` at `src/features/dashboard/index.tsx:38`
+  - text at: `src/features/dashboard/index.tsx:38`
+```
+
+In a small evaluation this more than halved the tokens a coding agent spent finding the elements
+([docs/eval](../../docs/eval/stage0-code-pointer-2026-09-27.md)). The lookup needs your source, so
+it runs where the source is:
+
+- **`pointcast process`** uses the current directory, when the recording's files are in it, or
+  `--repo <project folder>`. Otherwise it renders the spec without the lines and says why in one
+  line. In a monorepo, run it from the repository root: a file the recording calls
+  `src/App.tsx` is also found at `apps/web/src/App.tsx`, when only one file matches.
+- **The MCP server** (below) uses the project it was started for.
+- **`pointcast issue`** reads the GitHub repository (below).
+
+Only lines that match exactly once are added; nothing is added when a match is ambiguous.
+`session.json` is never changed.
+
+## GitHub issues
+
+```sh
+pointcast issue --repo owner/name --dry-run   # print the title and body
+pointcast issue --repo owner/name             # create the issue
+pointcast issue --repo owner/name --open      # print and open a prefilled issues/new link
+```
+
+`issue` takes the latest session (or the one you name), reads the repository at its default
+branch or `--ref <branch|tag|sha>`, resolves the code locations there, and links every
+`file:line` to that file at that commit, so the links never drift. Creating the issue needs a
+token: `GITHUB_TOKEN`, else the one `gh auth login` stored. Reading a public repository works
+without one, within GitHub's rate limit. `--open` needs no token; when the body is too long for a
+link, it prints the body for you to paste. If none of the recording's files is in the
+repository, `issue` refuses to create the issue, since it looks like the wrong repository.
 
 ## MCP server
 
@@ -41,7 +84,23 @@ so an agent can look up a recording itself instead of you pasting `session.md` i
 It looks for sessions the same way `pointcast process` does: `--dir` / `POINTCAST_DIR` /
 `<Downloads>/pointcast`.
 
-### Add it to Claude Code
+`get_session` and `get_element` resolve [code locations](#code-locations) in the project the
+server was started for: `--repo`, else `CLAUDE_PROJECT_DIR` (Claude Code sets it), else the
+server's working directory. Both tools also take an optional `repo` argument. When none of the
+recording's files is in that project, the result starts with a one-line warning that the
+recording is probably from another project.
+
+### Claude Code: plugin
+
+The plugin adds the MCP server and a `/pointcast` command that fetches the latest recording and
+applies it. See [integrations/claude-code-plugin](../../integrations/claude-code-plugin/README.md).
+
+```sh
+claude plugin marketplace add <owner>/<repo>   # this repository on GitHub
+claude plugin install pointcast@pointcast
+```
+
+### Claude Code: MCP server only
 
 ```sh
 claude mcp add pointcast -- npx -y pointcast mcp
@@ -53,9 +112,27 @@ Or, pointed at a specific sessions folder:
 claude mcp add pointcast -- npx -y pointcast mcp --dir /path/to/pointcast-sessions
 ```
 
-### Add it to Cursor
+### Cursor
 
-Add this to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
+Add this to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global). `${workspaceFolder}`
+tells the server which project to resolve code locations in:
+
+```json
+{
+  "mcpServers": {
+    "pointcast": {
+      "command": "npx",
+      "args": ["-y", "pointcast", "mcp", "--repo", "${workspaceFolder}"]
+    }
+  }
+}
+```
+
+### Windsurf
+
+Add this to `~/.codeium/windsurf/mcp_config.json`. The config is global, so the agent passes the
+project folder as the tools' `repo` argument when the server's working directory is not the
+project:
 
 ```json
 {
@@ -71,7 +148,8 @@ Add this to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
 ## Environment
 
 `POINTCAST_DIR` (sessions folder), `POINTCAST_LANGUAGE`; for `--engine openai`:
-`POINTCAST_API_BASE`, `POINTCAST_API_KEY` (`OPENAI_API_KEY` is used only for api.openai.com).
+`POINTCAST_API_BASE`, `POINTCAST_API_KEY` (`OPENAI_API_KEY` is used only for api.openai.com);
+for `issue`: `GITHUB_TOKEN` (or `GH_TOKEN`); for `mcp`: `CLAUDE_PROJECT_DIR`.
 
 ## License
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { WordsFile } from "@pointcast/core";
@@ -6,10 +7,13 @@ import { parseCommandLine, USAGE, type CliCommand } from "./args";
 import { readAudioSamples } from "./audio/read-audio";
 import { resolveAudioTarget } from "./audio-target";
 import { CliError } from "./errors";
+import { githubToken, repoLabel } from "./github/api";
+import { runIssue } from "./github/issue";
 import { copyMarkdownToClipboard } from "./process/clipboard";
 import { resolveSessionDir } from "./process/discover";
 import { runProcess } from "./process/run";
 import { runMcpServer } from "./mcp/server";
+import { describeResolution } from "./resolve/local";
 import { createEngine } from "./transcribe";
 
 /**
@@ -47,7 +51,15 @@ async function main(): Promise<void> {
     case "process":
       return runProcessCommand(command);
     case "mcp":
-      return runMcpServer({ dirFlag: fromUserCwd(command.dir), envDir: fromUserCwd(process.env.POINTCAST_DIR || undefined) });
+      return runMcpServer({
+        dirFlag: fromUserCwd(command.dir),
+        envDir: fromUserCwd(process.env.POINTCAST_DIR || undefined),
+        // Claude Code sets CLAUDE_PROJECT_DIR for the servers it starts; their working directory
+        // is not always the project (plugin and user-scope servers start in ~/.claude).
+        repoRoot: fromUserCwd(command.repo ?? (process.env.CLAUDE_PROJECT_DIR || ".")),
+      });
+    case "issue":
+      return runIssueCommand(command);
   }
 }
 
@@ -88,7 +100,10 @@ async function runProcessCommand(command: Extract<CliCommand, { command: "proces
     force: command.force,
     toStdout: command.toStdout,
     format: command.format,
+    // Route 1: --repo, else the current directory, used only if the recording's files are there.
+    repo: { root: fromUserCwd(command.repo ?? "."), explicit: command.repo !== undefined },
   });
+  if (result.resolution) log(describeResolution(result.resolution, { explicit: command.repo !== undefined }));
 
   if (result.transcribed) {
     logDetectedLanguage(command.language, result.words);
@@ -130,6 +145,57 @@ async function logClipboardOutcome(
   }
   const outcome = await copyMarkdownToClipboard({ markdown });
   log(outcome.copied ? "copied to clipboard" : `did not copy to clipboard (${outcome.reason})`);
+}
+
+async function runIssueCommand(command: Extract<CliCommand, { command: "issue" }>): Promise<void> {
+  const { dir: sessionDir, reason } = await resolveSessionDir({
+    explicit: fromUserCwd(command.target),
+    dirFlag: fromUserCwd(command.dir),
+    envDir: fromUserCwd(process.env.POINTCAST_DIR || undefined),
+  });
+  log(`session: ${sessionDir} (${reason})`);
+
+  const token = await githubToken(process.env);
+  const result = await runIssue({
+    sessionDir,
+    repo: command.repo,
+    ...(command.ref !== undefined ? { ref: command.ref } : {}),
+    mode: command.mode,
+    format: command.format,
+    client: { fetch, ...(token ? { token } : {}) },
+  });
+  const at = `${repoLabel(result.repo)}@${result.sha.slice(0, 7)}`;
+  if (result.matches === undefined) log(`code locations: none to resolve (the recording has no component chain)`);
+  else if (result.matches) log(`code locations: ${result.found} found in ${at}`);
+  else log(`warning: none of the recording's source files (${result.files.slice(0, 2).join(", ")}) is in ${at}; wrong --repo or --ref?`);
+
+  // stdout carries only the result (the issue URL, the link, or the title and body), so it can
+  // be piped; everything else goes to stderr, as for `process --stdout`.
+  if (command.mode === "create") {
+    log(`created issue #${result.url?.split("/").pop()}`);
+    process.stdout.write(`${result.url}\n`);
+  } else if (command.mode === "open" && result.url !== undefined) {
+    process.stdout.write(`${result.url}\n`);
+    openInBrowser(result.url);
+  } else {
+    if (command.mode === "open") {
+      const newIssue = `https://github.com/${repoLabel(result.repo)}/issues/new`;
+      log(`the issue (${result.body.length} characters) is too long for a prefilled link: paste this title and body into ${newIssue}`);
+    }
+    process.stdout.write(`${result.title}\n\n${result.body}`);
+  }
+}
+
+/** Best effort: the link is printed first, so failing to open a browser only costs a click. */
+function openInBrowser(url: string): void {
+  // rundll32 hands the URL to the default browser without a shell parsing its "&"s.
+  const [command, args] =
+    process.platform === "win32"
+      ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
+      : [process.platform === "darwin" ? "open" : "xdg-open", [url]];
+  const child = spawn(command, args, { stdio: "ignore", detached: true, windowsHide: true });
+  child.on("error", () => log("could not open a browser: open the link above"));
+  child.unref();
 }
 
 main().catch((error: unknown) => {

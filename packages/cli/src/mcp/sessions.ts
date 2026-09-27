@@ -1,8 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { estimateTokens, fuse, renderMarkdown, type SessionFile } from "@pointcast/core";
+import { estimateTokens, fuse, renderMarkdown, type SessionFile, type WordsFile } from "@pointcast/core";
 import { CliError } from "../errors";
 import { listSessionDirs, resolveSessionsBase, type ResolveSessionsBaseOptions } from "../process/discover";
+import { mismatchWarning, resolveWithRepo } from "../resolve/local";
 import { readSessionFile } from "../process/session-file";
 import { formatFusionSummary, summarizeFusion } from "../process/summary";
 import { readWordsFileIfPresent } from "../process/words-file";
@@ -64,11 +65,18 @@ export async function resolveSessionDirById(
 export interface GetSessionResult {
   session: SessionFile;
   markdown: string;
-  /** True when this call rendered session.md itself because it was missing on disk. */
+  /** True when this call rendered the Markdown instead of reading session.md from disk. */
   rendered: boolean;
   chars: number;
   tokens: number;
   summaryLine: string;
+  /** One line to show above the spec: the recording looks like it is from another project. */
+  warning?: string;
+}
+
+/** The project folder to resolve code pointers in (route 1); `explicit` when the caller named it. */
+export interface RepoOption {
+  repo?: { root: string; explicit: boolean };
 }
 
 /**
@@ -77,9 +85,31 @@ export interface GetSessionResult {
  * session.json + words.json. Never transcribes — this tool is read-only, so a session with no
  * words.json and no audio (or one whose audio was never processed) fails with a clear message
  * telling the caller to run `pointcast process` first.
+ *
+ * With `repo`, a recording whose code chain is found in that project is re-rendered with its
+ * resolved code locations (not cached: they depend on the project, session.md does not), and one
+ * whose chain files are all missing there gets a warning instead.
  */
-export async function getSession(sessionDir: string): Promise<GetSessionResult> {
+export async function getSession(sessionDir: string, options: RepoOption = {}): Promise<GetSessionResult> {
   const session = await readSessionFile(sessionDir);
+  const local = options.repo ? await resolveWithRepo(session, options.repo.root, options.repo) : undefined;
+  const warning = local?.status === "mismatch" ? mismatchWarning(local) : undefined;
+  const words = await readWordsFileIfPresent(sessionDir);
+  if (local?.status === "resolved" && words !== undefined) {
+    const markdown = renderMarkdown(local.session, words);
+    return {
+      session: local.session,
+      markdown,
+      rendered: true,
+      chars: markdown.length,
+      tokens: estimateTokens(markdown),
+      summaryLine: formatFusionSummary(summarizeFusion(fuse(session.events, words.words).placements)),
+    };
+  }
+  return { ...(await getStoredSession(sessionDir, session, words)), ...(warning ? { warning } : {}) };
+}
+
+async function getStoredSession(sessionDir: string, session: SessionFile, words: WordsFile | undefined): Promise<GetSessionResult> {
   const mdPath = path.join(sessionDir, "session.md");
 
   const existing = await readFile(mdPath, "utf8").catch((error: NodeJS.ErrnoException) => {
@@ -87,7 +117,6 @@ export async function getSession(sessionDir: string): Promise<GetSessionResult> 
     throw new CliError(`Could not read ${mdPath}: ${error.message}`);
   });
 
-  const words = await readWordsFileIfPresent(sessionDir);
   if (existing !== undefined && words === undefined) {
     // session.md exists but words.json doesn't (or was removed) — trust the file on disk rather
     // than fail; there is nothing to re-render from anyway.

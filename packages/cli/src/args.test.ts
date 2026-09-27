@@ -78,4 +78,28 @@ describe("parseCommandLine", () => {
     expect(parseCommandLine(["mcp"])).toEqual({ command: "mcp" });
     expect(parseCommandLine(["mcp", "--dir", "some/dir"])).toEqual({ command: "mcp", dir: "some/dir" });
   });
+
+  it("parses --repo for process and mcp (a project folder)", () => {
+    expect(parseCommandLine(["process", "--repo", "../app"])).toMatchObject({ command: "process", repo: "../app" });
+    expect(parseCommandLine(["process"])).not.toHaveProperty("repo");
+    expect(parseCommandLine(["mcp", "--repo", "../app"])).toEqual({ command: "mcp", repo: "../app" });
+  });
+
+  it("parses issue: creates by default, --dry-run and --open instead, --ref and a session", () => {
+    expect(parseCommandLine(["issue", "--repo", "octo/web"])).toEqual({ command: "issue", repo: "octo/web", mode: "create" });
+    expect(parseCommandLine(["issue", "s/dir", "--repo", "octo/web", "--ref", "dev", "--dry-run", "--dir", "base"])).toEqual({
+      command: "issue",
+      target: "s/dir",
+      dir: "base",
+      repo: "octo/web",
+      ref: "dev",
+      mode: "dry-run",
+    });
+    expect(parseCommandLine(["issue", "--repo", "octo/web", "--open"])).toMatchObject({ mode: "open" });
+  });
+
+  it("rejects issue without --repo, or with both --dry-run and --open", () => {
+    expect(() => parseCommandLine(["issue"])).toThrow(/issue needs --repo owner\/name/);
+    expect(() => parseCommandLine(["issue", "--repo", "o/r", "--dry-run", "--open"])).toThrow(/either --dry-run or --open/);
+  });
 });

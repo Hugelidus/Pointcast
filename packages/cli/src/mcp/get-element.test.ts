@@ -18,7 +18,8 @@ describe("getElement", () => {
   });
 
   it("returns the full ElementInfo for a captured event by id", async () => {
-    const event = await getElement(dir, "e1");
+    const { event, warning } = await getElement(dir, "e1");
+    expect(warning).toBeUndefined();
     expect(event).toMatchObject({
       id: "e1",
       gesture: "select",

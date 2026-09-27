@@ -4,10 +4,16 @@
  */
 
 /**
- * Version of the session package format (session.json).
+ * Version of the session package format (session.json) that the extension writes.
  * Bump it on any breaking change to these types.
+ *
+ * - 1: `audio` always present; the CLI transcribes it into words.json.
+ * - 2 (2026-09-27): `audio` is optional. The extension transcribes in the browser and saves
+ *   session.json + words.json + session.md, plus the audio only when asked to keep it.
+ *
+ * Readers accept every version listed in `SessionFile.schemaVersion`.
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** Milliseconds relative to t0, the moment the audio recorder actually started. */
 export type Ms = number;
@@ -51,6 +57,30 @@ export interface ElementInfo {
   source?: SourceRef;
   /** True when the element or an ancestor is sensitive; text and html are redacted. */
   sensitive?: boolean;
+  /**
+   * A few computed style values, keyed by CSS property name as getComputedStyle reports them,
+   * e.g. { "color": "rgb(17, 24, 39)", "font-size": "14px" }. Picked for visual requests
+   * ("make this bigger"): color, background-color, font-size, font-weight, padding, margin,
+   * display, width, height. Optional; absent in sessions recorded before it was captured.
+   */
+  styles?: Record<string, string>;
+  /**
+   * The framework component that rendered the element, read from the framework's own dev-mode
+   * data (React, Vue, Svelte…) when the page exposes it. Absent in production builds.
+   */
+  component?: ComponentInfo;
+}
+
+/** Dev-mode framework information for an element (`ElementInfo.component`). */
+export interface ComponentInfo {
+  /** Lowercase framework name, e.g. "react", "vue", "svelte". */
+  framework: string;
+  /** Component name, e.g. "OrdersTable". */
+  name?: string;
+  /** Source file of the component as the dev build reports it, e.g. "src/OrdersTable.tsx". */
+  file?: string;
+  line?: number;
+  column?: number;
 }
 
 export interface SelectionInfo {
@@ -89,7 +119,8 @@ export interface CapturedEvent {
 
 /** Contents of session.json. */
 export interface SessionFile {
-  schemaVersion: typeof SCHEMA_VERSION;
+  /** 1 or 2; see SCHEMA_VERSION for what changed. */
+  schemaVersion: 1 | typeof SCHEMA_VERSION;
   /** Also the folder name, e.g. "2026-09-26_18-30-05". */
   id: string;
   /** ISO 8601 wall-clock time of t0. */
@@ -97,7 +128,8 @@ export interface SessionFile {
   /** Date.now() at the recorder's start event. Event and word times are relative to it. */
   t0: number;
   durationMs: Ms;
-  audio: {
+  /** Present only when the audio file was saved (always in v1, optional since v2). */
+  audio?: {
     /** File name relative to the session folder. */
     file: string;
     format: "wav";

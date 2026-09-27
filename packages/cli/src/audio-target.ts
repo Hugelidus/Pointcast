@@ -28,6 +28,12 @@ export async function resolveAudioTarget(target: string): Promise<AudioTarget> {
     (found) => found.isFile(),
     () => false,
   );
-  const audioFile = hasSessionFile ? (await readSessionFile(target)).audio.file : "audio.wav";
+  let audioFile = "audio.wav";
+  if (hasSessionFile) {
+    const { audio } = await readSessionFile(target);
+    // v2 sessions may be saved without audio (schema.ts); they already carry words.json.
+    if (!audio) throw new CliError(`${target} was saved without audio, so there is nothing to transcribe.`);
+    audioFile = audio.file;
+  }
   return { audioPath: path.join(target, audioFile), wordsPath: path.join(target, "words.json") };
 }

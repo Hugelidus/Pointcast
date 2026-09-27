@@ -1,7 +1,7 @@
 import type { Word, WordsFile } from "@pointcast/core";
 import { encodeWavPcm16Mono16k } from "../audio/wav";
 import { CliError } from "../errors";
-import type { TranscribeOptions, TranscriptionEngine } from "./types";
+import type { TranscribeOptions, TranscriptionEngine } from "@pointcast/transcribe";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MODEL = "whisper-1";

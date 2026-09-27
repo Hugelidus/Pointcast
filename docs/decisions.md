@@ -41,6 +41,7 @@ Existing tools either capture DOM elements one at a time without narration (MCP 
 | `packages/core` | Session schema types, deictic lists, fusion, Markdown rendering. **Pure**: data in, data out, no I/O. | nothing |
 | `packages/extension` | Chrome MV3 extension (WXT). Captures audio and events faithfully; no interpretation. | core (types) |
 | `packages/cli` | Node CLI published as `pointcast`. Transcribes audio, runs core, writes the `.md`. | core |
+| `packages/transcribe` | Local Whisper engine (transformers.js), language detection, re-emitted-word cleanup. Runs unchanged in Node and in a browser worker: no `node:` imports, runtime settings come in as options. | core (types) |
 | `playground/` | Static pages imitating real-app patterns; the manual test bench. | nothing |
 
 ## D1. Transcription — Whisper via transformers.js, locally
@@ -68,6 +69,13 @@ Existing tools either capture DOM elements one at a time without narration (MCP 
 - **Long audio.** Audio over 30 s is transcribed in overlapping chunks. With word timestamps, the library sometimes emits the overlap twice (12 words repeated on the 2-minute fixture), so the engine drops words that go back in time.
 - **Plan step 3 bar.** The bar is under 60 s for 2 minutes of Spanish. The default `Xenova/whisper-base` meets it: 152 s of audio takes 24–25 s on 4 threads, model load included, and `local.slow.test.ts` checks this. Its word starts are within 165 ms (median) and 265 ms (p90). These numbers come from a desktop i9-12900K, not a laptop; a laptop CPU should still have about 2× headroom. An earlier benchmark reported ~1.1 s word-start errors for every model, but that was a bug in the TTS ground truth (words paired with the wrong times), since fixed. Details: `scripts/bench/results.json`.
 
+*Note 2026-09-27 (transcription moves into the extension).*
+- **Why now.** The "Phase 3" idea above is pulled forward: installing a CLI and running it after every recording is the main friction left. The spike in `spikes/in-browser-whisper/` (i9-12900K, Chromium 153 headless) shows the browser is fast enough. `Xenova/whisper-base` fp32 on 4 WASM threads, inside an MV3 offscreen document, transcribes the 152 s fixture in 43 s (17 s per audio minute). That is 1.7× slower than Node (26 s), with the same words and the same word timings (92.8 % of words right, starts within 165 ms median / 265 ms p90). Loading takes 7.4 s the first time (291 MB download) and 1.6 s from the Cache API. The renderer peaks at about 2.7–3.8 GB. 8 threads bring it to 38 s. q8 weights load faster but are slower (46 s) and less accurate (90.7 %), so fp32 stays the default in both runtimes.
+- **WebGPU is not the default.** On an RTX 3060 (Ampere) it was slower than WASM: 51 s for fp32, 52 s for fp16, with no accuracy gain. `whisper-small` on WebGPU took 110 s. The engine accepts `device`, so this can be revisited per machine.
+- **MV3 facts the extension must respect.** Extension pages need `'wasm-unsafe-eval'` in `content_security_policy.extension_pages`, or ONNX Runtime cannot compile its WASM. The ONNX Runtime files must be served by the extension, not fetched from jsDelivr, and `wasmPaths` must be a URL prefix string (the `{wasm, mjs}` form makes the library import a `blob:` URL, which extension pages refuse). Hugging Face answers CORS requests from an extension, and the weights fit in the Cache API. The multi-threaded runs used a cross-origin isolated page (COOP/COEP in the manifest); a page without isolation was measured on 1 thread only (q8, 56–57 s).
+- **One engine, two runtimes.** The local engine moved from `packages/cli` to `packages/transcribe`, which has no `node:` imports. Threads, WASM paths, model host, device and dtype come in as options, and a progress callback reports model download bytes and chunks done for the popup. Language errors carry a code (`language-uncertain`, `language-detection-unsupported`), and each interface asks in its own terms: the CLI names `--language`, the extension will show a language picker. The OpenAI-compatible engine and WAV reading stay in the CLI.
+- **Chunk progress.** transformers.js 4.3 has no per-chunk callback. A `streamer` does not count chunks: Whisper's timestamp mode seeks inside a chunk and calls generate() several times per chunk (14 times for the 8 chunks of the 152 s fixture). The engine counts calls to the pipeline model's own `generate()`, which the pipeline makes once per chunk.
+
 ## D2. Processing in a separate CLI; logic in a pure core
 
 **Choice.** The extension only captures. A Node CLI does transcription, fusion and rendering. Fusion and rendering live in `core` as pure functions.
@@ -76,6 +84,11 @@ Existing tools either capture DOM elements one at a time without narration (MCP 
 - Separating capture (dumb, faithful) from processing (smart, iterable) makes the session package a **stable contract**: when the algorithm improves, old recordings can be re-processed without re-recording.
 - Pure functions are tested with synthetic JSON fixtures, without audio or a browser.
 - `words.json` caches the slow step (transcription); fusion re-runs in milliseconds.
+
+*Note 2026-09-27 (the extension transcribes; the CLI stays).* With D1's note of the same day, the extension transcribes, fuses and renders in the browser, and saves `session.json` + `words.json` + `session.md` (session format v2, [session-format.md](session-format.md)). The audio is saved only when the user asks for it. The core idea of this decision holds: fusion and rendering are still pure functions in `core`, and `words.json` is still saved, so a session can be re-processed without its audio when fusion improves. The CLI stays for three jobs:
+- re-processing sessions (v1 and v2) after a fusion or rendering change, with `pointcast process`;
+- the OpenAI-compatible engine, which needs a secret key the extension should not hold;
+- slow machines, where Node is 1.7× faster than the browser on the same model (26 s vs 43 s for 152 s of audio in the spike).
 
 ## D3. Identifying elements: grep keys first, unique selector second
 

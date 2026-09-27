@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CliError } from "../errors";
 import { runProcess } from "./run";
 
 /**
@@ -116,5 +117,52 @@ describe("runProcess against fixtures/sessions/e2e-es (no model loaded)", () => 
 
     expect(result.sessionMdPath).toBeUndefined();
     expect(existsSync(join(sessionDir, "session.md"))).toBe(false);
+  });
+});
+
+/**
+ * `fixtures/sessions/e2e-es-v2` is e2e-es as the extension saves it since format v2
+ * (session-format.md): schemaVersion 2, words.json from in-browser transcription, no audio.
+ * Hand-made from e2e-es (same events and words), so it must render the very same Markdown.
+ */
+const V2_FIXTURE_DIR = resolve(FIXTURE_DIR, "../e2e-es-v2");
+
+describe("runProcess against fixtures/sessions/e2e-es-v2 (format v2, no audio)", () => {
+  let sessionDir: string;
+
+  beforeEach(() => {
+    sessionDir = mkdtempSync(join(tmpdir(), "pointcast-cli-process-v2-"));
+    cpSync(V2_FIXTURE_DIR, sessionDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    rmSync(sessionDir, { recursive: true, force: true });
+  });
+
+  it("renders from words.json without needing audio, exactly like the v1 session", async () => {
+    const v2 = await runProcess({ sessionDir, engine: "local", force: false, toStdout: true });
+    const v1 = await runProcess({ sessionDir: FIXTURE_DIR, engine: "local", force: false, toStdout: true });
+
+    expect(v2.transcribed).toBe(false);
+    expect(v2.session.schemaVersion).toBe(2);
+    expect(v2.session.audio).toBeUndefined();
+    expect(v2.markdown).toBe(v1.markdown);
+  });
+
+  it("gives a friendly error when there is neither words.json nor audio", async () => {
+    rmSync(join(sessionDir, "words.json"));
+    const run = runProcess({ sessionDir, engine: "local", force: false, toStdout: false });
+
+    await expect(run).rejects.toThrow(CliError);
+    await expect(run).rejects.toThrow(/no words\.json and was saved without audio/);
+    expect(existsSync(join(sessionDir, "session.md"))).toBe(false);
+  });
+
+  it("explains that --force needs the audio this session does not have", async () => {
+    const run = runProcess({ sessionDir, engine: "local", force: true, toStdout: false });
+
+    await expect(run).rejects.toThrow(/--force re-transcribes the audio/);
+    // The words.json it came with is left alone.
+    expect(existsSync(join(sessionDir, "words.json"))).toBe(true);
   });
 });

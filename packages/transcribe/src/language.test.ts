@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CliError } from "../errors";
+import { TranscriptionError } from "./errors";
 import { MIN_LANGUAGE_PROBABILITY, pickLanguage, requireConfidentLanguage, speechStartSample } from "./language";
 
 describe("pickLanguage", () => {
@@ -27,9 +27,18 @@ describe("requireConfidentLanguage", () => {
     expect(requireConfidentLanguage({ code: "es", probability: 0.95 })).toBe("es");
   });
 
-  it("asks for --language instead of guessing", () => {
-    expect(() => requireConfidentLanguage({ code: "la", probability: 0.52 })).toThrow(CliError);
-    expect(() => requireConfidentLanguage({ code: "la", probability: 0.52 })).toThrow(/--language/);
+  it("refuses to guess: throws a language-uncertain error that carries the guess", () => {
+    const guess = { code: "la", probability: 0.52 };
+    let thrown: unknown;
+    try {
+      requireConfidentLanguage(guess);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(TranscriptionError);
+    expect(thrown).toMatchObject({ code: "language-uncertain", guess });
+    // Says what went wrong, not which flag to use: the CLI and the extension ask differently.
+    expect((thrown as Error).message).toBe('Could not tell which language is spoken (best guess "la", 52% sure).');
   });
 });
 

@@ -12,7 +12,8 @@
     "typecheck": "wxt prepare && tsc --noEmit"
   },
   "dependencies": {
-    "@pointcast/core": "workspace:^"
+    "@pointcast/core": "workspace:^",
+    "@pointcast/transcribe": "workspace:^"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

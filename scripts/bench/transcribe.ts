@@ -23,7 +23,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { LocalTranscriptionEngine } from "../../packages/cli/src/transcribe/local.ts";
+import { LocalTranscriptionEngine } from "../../packages/transcribe/src/index.ts";
 import { readWavPcm16Mono16k } from "../../packages/cli/src/audio/wav.ts";
 
 // Keep the machine responsive while models run; the ONNX threads inherit this priority.

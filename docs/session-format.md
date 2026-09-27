@@ -1,17 +1,26 @@
-# Session package format (v1)
+# Session package format (v2)
 
 A recording produces one folder, `Downloads/pointcast/<session-id>/`:
 
 | File | Written by | Contents |
 |---|---|---|
-| `audio.wav` | extension | Microphone audio, 16 kHz, mono, 16-bit PCM. Sample 0 is `t0`. |
 | `session.json` | extension | Metadata and captured events (`SessionFile`). |
-| `words.json` | CLI | Transcription with word timestamps (`WordsFile`). Cached: delete it to re-transcribe. |
-| `session.md` | CLI | The Markdown spec for the coding agent. |
+| `words.json` | extension (v2), CLI | Transcription with word timestamps (`WordsFile`). |
+| `session.md` | extension (v2), CLI | The Markdown spec for the coding agent. |
+| `audio.wav` | extension | Microphone audio, 16 kHz, mono, 16-bit PCM. Sample 0 is `t0`. Always saved in v1; in v2 only when the user keeps the audio. |
+
+## Versions
+
+`schemaVersion` in `session.json` says which version wrote the folder. The CLI reads both.
+
+- **v1** (until 2026-09-27): the extension saves `audio.wav` + `session.json`; the CLI transcribes the audio into `words.json` and writes `session.md`.
+- **v2** (since 2026-09-27): the extension transcribes in the browser ([D1 note](decisions.md#d1-transcription--whisper-via-transformersjs-locally)) and saves `session.json` + `words.json` + `session.md`. `audio` is optional: it is present, and `audio.wav` exists, only when the audio was saved. Nothing else changed.
+
+The CLI never needs the audio when `words.json` is there: `pointcast process` re-runs fusion and rendering from `session.json` + `words.json`. `words.json` is a cache of the slow step: delete it and the CLI transcribes the audio again, which needs `audio.wav`. A folder with neither `words.json` nor audio cannot be processed, and the CLI says so. `words.json` has its own `schemaVersion`, still 1.
 
 The session id (the folder name) is the local time of `t0`, `YYYY-MM-DD_HH-mm-ss`. When a folder with that name was already used (two sessions started within the same second), the id gets a suffix: `-2`, `-3`, and so on. Ids sort chronologically as plain text, and `pointcast process` uses that order to find the latest session.
 
-`audio.file` is always a plain file name inside the session folder: the CLI rejects paths.
+`audio.file`, when present, is always a plain file name inside the session folder: the CLI rejects paths.
 
 If the browser cannot convert the recording, the events are saved anyway. The raw recording is saved as `audio.webm` instead of `audio.wav`; `session.json` still names `audio.wav`, and the CLI prints the command that creates it: `ffmpeg -i audio.webm -ar 16000 -ac 1 audio.wav`.
 
@@ -41,18 +50,26 @@ Two audiences, see [D3](decisions.md#d3-identifying-elements-grep-keys-first-uni
 - For machines: `selector`, `selectorUnique`.
 - `html` is sanitized and structurally trimmed at capture time; the renderer trims further.
 
+Optional fields that later versions of the extension fill (absent in older sessions; readers must not require them):
+
+| Field | Meaning |
+|---|---|
+| `styles` | A few computed style values, keyed by CSS property name as `getComputedStyle` reports them: `color`, `background-color`, `font-size`, `font-weight`, `padding`, `margin`, `display`, `width`, `height`. For visual requests ("make this bigger"). |
+| `component` | Dev-mode framework information: `{ framework, name?, file?, line?, column? }`, e.g. `{ "framework": "react", "name": "OrdersTable", "file": "src/OrdersTable.tsx", "line": 12 }`. Only when the page runs a development build that exposes it. |
+
 **Privacy invariant:** nothing in a session may contain a form field value or the text of a sensitive element (D8). Sensitive elements keep `tag`, `selector`, `path` and `label`, with `text: ""`, redacted `html` and `sensitive: true`.
 
 ## Example
 
+A v2 session saved without its audio, so there is no `audio` field:
+
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "2026-09-26_18-30-05",
   "startedAt": "2026-09-26T16:30:05.123Z",
   "t0": 1790440205123,
   "durationMs": 14250,
-  "audio": { "file": "audio.wav", "format": "wav", "sampleRate": 16000, "channels": 1 },
   "recorder": { "extensionVersion": "0.1.0", "userAgent": "Mozilla/5.0 …" },
   "events": [
     {
@@ -74,3 +91,5 @@ Two audiences, see [D3](decisions.md#d3-identifying-elements-grep-keys-first-uni
   ]
 }
 ```
+
+With the audio saved, `session.json` also has `"audio": { "file": "audio.wav", "format": "wav", "sampleRate": 16000, "channels": 1 }`, as every v1 session does. `fixtures/sessions/e2e-es` (v1, with audio) and `fixtures/sessions/e2e-es-v2` (v2, same events and words, no audio) render the same `session.md`.

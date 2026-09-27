@@ -6,7 +6,7 @@ import { CliError } from "../errors";
 /**
  * Reads and validates `<sessionDir>/session.json`. Hand-rolled rather than a schema library
  * (D10/task conventions: no new dependency for this) — schema.ts is the source of truth, so
- * this only re-checks what the CLI actually relies on (schemaVersion, the audio file name,
+ * this only re-checks what the CLI actually relies on (schemaVersion 1 or 2, the audio file name,
  * and enough of each event's shape to fuse/render safely) and always names the bad field, so
  * a mistake in a hand-edited fixture or an older/newer recorder version is easy to fix.
  */
@@ -34,10 +34,12 @@ export function validateSessionFile(value: unknown, sourceLabel: string): Sessio
   if (typeof value !== "object" || value === null) fail("$", "must be a JSON object");
   const obj = value as Record<string, unknown>;
 
-  if (obj.schemaVersion !== SCHEMA_VERSION) {
+  // Every version the format has had: v2 only made `audio` optional (schema.ts).
+  const schemaVersion = obj.schemaVersion;
+  if (schemaVersion !== 1 && schemaVersion !== SCHEMA_VERSION) {
     fail(
       "schemaVersion",
-      `must be ${SCHEMA_VERSION} (got ${JSON.stringify(obj.schemaVersion)}) — recorded by an incompatible pointcast version`,
+      `must be 1 or ${SCHEMA_VERSION} (got ${JSON.stringify(schemaVersion)}) — recorded by an incompatible pointcast version`,
     );
   }
   if (typeof obj.id !== "string" || obj.id === "") fail("id", "must be a non-empty string");
@@ -45,20 +47,8 @@ export function validateSessionFile(value: unknown, sourceLabel: string): Sessio
   if (typeof obj.t0 !== "number" || !Number.isFinite(obj.t0)) fail("t0", "must be a number");
   if (typeof obj.durationMs !== "number" || !Number.isFinite(obj.durationMs)) fail("durationMs", "must be a number");
 
-  // Cast (rather than declare `| undefined` and rely on control-flow narrowing through the
-  // shared `fail` helper) to match validateEvent/validateElement below: every field access
-  // here is still guarded by an explicit runtime check on the line above it.
-  const audio = obj.audio as Record<string, unknown>;
-  if (typeof obj.audio !== "object" || obj.audio === null) fail("audio", "must be an object");
-  if (typeof audio.file !== "string" || audio.file === "") fail("audio.file", "must be a non-empty string");
-  // A session folder may come from someone else (a shared bug report). "../../Recordings/x.wav"
-  // would make the CLI read, and with --engine openai upload, a file outside the folder.
-  if (!isPlainFileName(audio.file as string)) {
-    fail("audio.file", `must be a file name inside the session folder, without any path (got ${JSON.stringify(audio.file)})`);
-  }
-  if (audio.format !== "wav") fail("audio.format", 'must be "wav"');
-  if (typeof audio.sampleRate !== "number") fail("audio.sampleRate", "must be a number");
-  if (typeof audio.channels !== "number") fail("audio.channels", "must be a number");
+  // v2 sessions leave `audio` out when the audio was not saved; v1 always had it.
+  if (obj.audio !== undefined || schemaVersion === 1) validateAudio(obj.audio, fail);
 
   const recorder = obj.recorder as Record<string, unknown>;
   if (typeof obj.recorder !== "object" || obj.recorder === null) fail("recorder", "must be an object");
@@ -69,15 +59,33 @@ export function validateSessionFile(value: unknown, sourceLabel: string): Sessio
   const events = (obj.events as unknown[]).map((event, index) => validateEvent(event, index, fail));
 
   return {
-    schemaVersion: SCHEMA_VERSION,
+    schemaVersion: schemaVersion as SessionFile["schemaVersion"],
     id: obj.id as string,
     startedAt: obj.startedAt as string,
     t0: obj.t0 as number,
     durationMs: obj.durationMs as number,
-    audio: audio as SessionFile["audio"],
+    // Left out rather than set to undefined, so the object reads like the file.
+    ...(obj.audio === undefined ? {} : { audio: obj.audio as SessionFile["audio"] }),
     recorder: recorder as SessionFile["recorder"],
     events,
   };
+}
+
+function validateAudio(value: unknown, fail: (field: string, expected: string) => never): void {
+  // Cast (rather than declare `| undefined` and rely on control-flow narrowing through the
+  // shared `fail` helper) to match validateEvent/validateElement below: every field access
+  // here is still guarded by an explicit runtime check on the line above it.
+  const audio = value as Record<string, unknown>;
+  if (typeof value !== "object" || value === null) fail("audio", "must be an object");
+  if (typeof audio.file !== "string" || audio.file === "") fail("audio.file", "must be a non-empty string");
+  // A session folder may come from someone else (a shared bug report). "../../Recordings/x.wav"
+  // would make the CLI read, and with --engine openai upload, a file outside the folder.
+  if (!isPlainFileName(audio.file as string)) {
+    fail("audio.file", `must be a file name inside the session folder, without any path (got ${JSON.stringify(audio.file)})`);
+  }
+  if (audio.format !== "wav") fail("audio.format", 'must be "wav"');
+  if (typeof audio.sampleRate !== "number") fail("audio.sampleRate", "must be a number");
+  if (typeof audio.channels !== "number") fail("audio.channels", "must be a number");
 }
 
 /** No separators of either OS, no drive letter, and not "." or "..". */

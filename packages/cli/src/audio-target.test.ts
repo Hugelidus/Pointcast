@@ -59,6 +59,12 @@ describe("resolveAudioTarget (pointcast transcribe <target>)", () => {
     await expect(resolveAudioTarget(dir)).rejects.toThrow(/audio\.file/);
   });
 
+  it("explains that a v2 session saved without audio has nothing to transcribe", async () => {
+    const { audio: _audio, ...rest } = JSON.parse(session("audio.wav")) as Record<string, unknown>;
+    writeFileSync(join(dir, "session.json"), JSON.stringify({ ...rest, schemaVersion: 2 }));
+    await expect(resolveAudioTarget(dir)).rejects.toThrow(/saved without audio/);
+  });
+
   it("reports a missing target", async () => {
     await expect(resolveAudioTarget(join(dir, "nope"))).rejects.toThrow(/No such file or directory/);
   });

@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { estimateTokens, fuse, renderMarkdown, type SessionFile, type WordsFile } from "@pointcast/core";
 import { readAudioSamples } from "../audio/read-audio";
+import { CliError } from "../errors";
 import { createEngine, type EngineName } from "../transcribe";
 import { readSessionFile } from "./session-file";
 import { buildInitialPrompt } from "./prompt";
@@ -36,7 +37,8 @@ export interface ProcessResult {
 }
 
 /**
- * Plan step 13: read a session, transcribe it if needed (cached in words.json), fuse and
+ * Plan step 13: read a session, transcribe it if needed (cached in words.json; v2 sessions from
+ * the extension already have it, and may have no audio at all), fuse and
  * render it, and write session.md (or return the Markdown for the caller to print). This is
  * the function both `pointcast process` and its tests call — index.ts only parses argv and
  * prints, so the fast test (fixtures/sessions/e2e-es, committed words.json) can exercise the
@@ -81,6 +83,15 @@ export async function runProcess(options: ProcessOptions): Promise<ProcessResult
 }
 
 async function transcribe(sessionDir: string, session: SessionFile, options: ProcessOptions): Promise<WordsFile> {
+  // v2 sessions from the extension carry words.json and may leave the audio out (schema.ts).
+  if (!session.audio) {
+    throw new CliError(
+      options.force
+        ? `--force re-transcribes the audio, but this session was saved without it (${sessionDir}). Run without --force to use its words.json.`
+        : `Nothing to transcribe in ${sessionDir}: it has no words.json and was saved without audio. ` +
+            "Copy the session's words.json back into the folder, or record it again.",
+    );
+  }
   // audio.file is a plain file name: validateSessionFile rejects paths (session-file.ts).
   const samples = await readAudioSamples(path.join(sessionDir, session.audio.file));
 

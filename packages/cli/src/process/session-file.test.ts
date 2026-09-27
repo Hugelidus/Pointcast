@@ -30,9 +30,32 @@ describe("validateSessionFile", () => {
     expect(session.events).toHaveLength(1);
   });
 
-  it("names the field on a schemaVersion mismatch", () => {
-    const raw = { ...validSession(), schemaVersion: 2 };
-    expect(() => validateSessionFile(raw, "session.json")).toThrowError(/schemaVersion.*must be 1/);
+  it("names the field on an unknown schemaVersion", () => {
+    const raw = { ...validSession(), schemaVersion: 3 };
+    expect(() => validateSessionFile(raw, "session.json")).toThrowError(/schemaVersion.*must be 1 or 2/);
+  });
+
+  it("accepts v2 with or without audio, and keeps the version it read", () => {
+    const withAudio = validateSessionFile({ ...validSession(), schemaVersion: 2 }, "session.json");
+    expect(withAudio.schemaVersion).toBe(2);
+    expect(withAudio.audio?.file).toBe("audio.wav");
+
+    const raw: Record<string, unknown> = { ...validSession(), schemaVersion: 2 };
+    delete raw.audio;
+    const withoutAudio = validateSessionFile(raw, "session.json");
+    expect(withoutAudio).not.toHaveProperty("audio");
+    expect(withoutAudio.events).toHaveLength(1);
+  });
+
+  it("still requires audio in v1, where it was always written", () => {
+    const raw = validSession();
+    delete raw.audio;
+    expect(() => validateSessionFile(raw, "session.json")).toThrowError(/"audio" must be an object/);
+  });
+
+  it("validates audio in v2 when it is present", () => {
+    const raw = { ...validSession(), schemaVersion: 2, audio: { file: "../x.wav", format: "wav", sampleRate: 16000, channels: 1 } };
+    expect(() => validateSessionFile(raw, "session.json")).toThrowError(/audio\.file.*without any path/);
   });
 
   it("names the field for a missing required top-level field", () => {

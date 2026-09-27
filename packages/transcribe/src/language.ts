@@ -1,4 +1,4 @@
-import { CliError } from "../errors";
+import { TranscriptionError } from "./errors";
 
 /**
  * Helpers for spoken-language detection with the local Whisper engine.
@@ -10,7 +10,7 @@ import { CliError } from "../errors";
  * prediction is a language token. We score those tokens once on the first 30 s of speech.
  */
 
-/** Below this confidence the CLI asks for --language instead of guessing (a wrong guess is
+/** Below this confidence the engine asks for the language instead of guessing (a wrong guess is
  * worse than a question: the transcript is fluent nonsense and nothing flags it). */
 export const MIN_LANGUAGE_PROBABILITY = 0.8;
 
@@ -42,13 +42,18 @@ export function pickLanguage(logitsByToken: ReadonlyMap<string, number>): Langua
   return { code: bestToken.replace(/^<\|/, "").replace(/\|>$/, ""), probability: 1 / sum };
 }
 
-/** Throws when a guess is too uncertain to transcribe with; returns the language code otherwise. */
+/**
+ * Returns the language code when the guess is confident enough; otherwise throws a
+ * `TranscriptionError` ("language-uncertain") carrying the guess, so the caller can ask the
+ * user in its own terms (the CLI names `--language`).
+ */
 export function requireConfidentLanguage(guess: LanguageGuess): string {
   if (guess.probability >= MIN_LANGUAGE_PROBABILITY) return guess.code;
   const percent = Math.round(guess.probability * 100);
-  throw new CliError(
-    `Could not tell which language is spoken (best guess "${guess.code}", ${percent}% sure). ` +
-      "Pass it with --language (e.g. --language es) or set POINTCAST_LANGUAGE. Nothing was written.",
+  throw new TranscriptionError(
+    "language-uncertain",
+    `Could not tell which language is spoken (best guess "${guess.code}", ${percent}% sure).`,
+    guess,
   );
 }
 

@@ -100,6 +100,7 @@ async function runProcessCommand(command: Extract<CliCommand, { command: "proces
     force: command.force,
     toStdout: command.toStdout,
     format: command.format,
+    layout: command.layout,
     // Route 1: --repo, else the current directory, used only if the recording's files are there.
     repo: { root: fromUserCwd(command.repo ?? "."), explicit: command.repo !== undefined },
   });

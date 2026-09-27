@@ -171,6 +171,7 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
   - **Rule.** Walking up at most 8 ancestors, and never to `<main>` or above (the page's title is not a card): the `aria-label`/`aria-labelledby` of the first named container, or else the first heading (`h1`–`h6`, `role=heading`) that comes before the element's block in the first ancestor that has one, plus the short line (≤ 40 characters) right after the heading. At most 60 characters, redacted on enabled sites like other text, and a heading that is the element itself is passed over.
   - **A wrong card is worse than none**, so doubtful headings are skipped: one in another item of the same list or grid (a sibling block with the same tag and class as the element's block), and one in a big sibling block (more than 25 elements: another card with its chart). A heading after the element titles what follows, not the element.
   - **Why a field of its own, not `hint`.** `hint` already holds the column header of a table cell and the form of a submit button, and a cell of one of two identical tables needs both.
+- **Note 2026-09-27: code-first layout.** In the `requests` format, an element with code information now starts with its code locations by role, with the source lines they point at, and its on-screen description comes second. Elements without code information keep the layout above, and `layout: "dom-first"` keeps the whole spec as it was. The evaluation decides which layout is the default. Details in the [D9 note](#d9-source-mapping).
 
 ## D6. MV3 runtime layout
 
@@ -285,7 +286,7 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
   - library and generated frames are dropped, and their package names the next frame (`flowbite-svelte <TabItem>`);
   - consecutive frames in the same file collapse to the innermost one **before** the cap of 3. This decided the Chats badge: uncollapsed, the chain never leaves `nav-group.tsx`, so no chain file imports the data;
   - at most 3 frames.
-- **Rendering.** One `code:` line in Stage 0's wording, then the `text at:` / `data at:` lines, after `find:`. The classic appendix gets the same lines. Without `renderedBy` the spec is byte-identical to before. Two wordings are new and were not tested with agents: `data at:` (Stage 0 wrote `text at:` for the data file too), and `inside` instead of `at` on the first frame when it is the element's own tag in a shared component, that is, when the lookup found the literal outside that file (`` `<a>` inside `More.svelte:18` ← `<More>` at `ChartWidget.svelte:27` ``). Check both in the product re-run that Stage 0's recommendation asks for.
+- **Rendering** (the dom-first layout since the code-first note below). One `code:` line in Stage 0's wording, then the `text at:` / `data at:` lines, after `find:`. The classic appendix gets the same lines. Without `renderedBy` the spec is byte-identical to before. Two wordings are new and were not tested with agents: `data at:` (Stage 0 wrote `text at:` for the data file too), and `inside` instead of `at` on the first frame when it is the element's own tag in a shared component, that is, when the lookup found the literal outside that file (`` `<a>` inside `More.svelte:18` ← `<More>` at `ChartWidget.svelte:27` ``). Check both in the product re-run that Stage 0's recommendation asks for.
 - **Safety.** `renderedBy` is page-controlled dev data, and a session folder can come from someone else. The resolver never passes a reader a path with `..`, a URL scheme or a drive letter. Readers should still confine reads to their root.
 - **Checked on the real apps.** With Stage 0's chains as `renderedBy`, the resolver reproduces all 15 of Stage 0's lookups on the three evaluation apps (11 locations, 4 silent). The rendered specs match the P-chain-repo prompts except for the two new wordings.
 
@@ -296,13 +297,41 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 - **Time.** Resolution starts at Stop, in parallel with transcription, since the events are final then. All reads of a session share a 2 s budget (one `AbortController`). In practice the reads finish long before Whisper does, so Stop → clipboard is unchanged.
 - **Silence over a wrong line.** A read cut short (timeout, network error) drops everything read from that origin: an unread file could make a literal look unique. A 404 just means the file is not there. The spec never says the lookup failed.
 - **The user still sees it.** One line in the popup's details (`ProcessingResult.code` → `LastResult.code`): locations found, source read but nothing unambiguous, or *dev server source not available* with the reason (not Vite, files not served, no answer in time, unreachable). There is no line when no element has a chain.
-- **Privacy.** The source stays in the offscreen document's memory while the resolver runs. The spec and `session.json` get only paths and line numbers (`resolved`, `via: "dev-server"`). Nothing is logged, saved or sent anywhere else.
+- **Privacy.** The source stays in the offscreen document's memory while the resolver runs. The spec and `session.json` get only paths and line numbers (`resolved`, `via: "dev-server"`), and, since the code-first note below, the lines they point at (snippets). Nothing is logged, saved or sent anywhere else.
 - **Verified.** Unit tests with a mocked fetch: raw-module parsing, 404, not Vite, SPA fallback, timeout and partial reads, unreachable server, prefix fallback. `e2e/dev-server.spec.ts` runs the whole path against a stand-in Vite server (`e2e/support/fake-vite.ts`). On the real evaluation apps, with the e2e build, headless, one Alt+click each:
   - flowbite-svelte-admin (SvelteKit, Vite 7): «Sales Report» gets `text at: src/lib/ChartWidget.svelte:27`, Stage 0's line;
   - shadcn-admin (React 19, Vite 8): the Chats badge gets `data at: src/components/layout/data/sidebar-data.ts:73`, through the one-hop import read from the dev server. This is the line that kept Stage 0's agents out of the shared `nav-group.tsx`.
 
   Stop → saved took 3.1–3.7 s in a fresh profile, model load included.
 - **No GitHub button in the extension.** A popup button that filed the raw spec as a GitHub issue was considered and dropped: a raw spec is not a good issue without being rewritten first. `pointcast issue` stays in the CLI, experimental and parked.
+
+*Note 2026-09-27 (code-first layout and source snippets).* The spec must say which **code** the user pointed at, not only which DOM element. The two are related but not the same: the Chats «3» badge is a `<span>` on screen, rendered by the shared `badge.tsx`, used at `nav-group.tsx:62`, with its value in `sidebar-data.ts:73`, and which one to edit depends on the request. What changed:
+- **Code-first layout**, the new default of the `requests` format (`RenderOptions.layout: "code-first"`). An element with `renderedBy` or `resolved` starts with its code locations, each labelled by its role. Then comes `on screen:` with today's DOM description, then the usual `find:`, `in:`, `styles:`… lines:
+  ```text
+  - [a] «Sales Report» → code:
+    - used at: `src/lib/ChartWidget.svelte:27` — `<More title="Sales Report" href="#top" />`
+    - defined in: `src/lib/More.svelte` (shared — do not change it unless asked)
+    - text at: `src/lib/ChartWidget.svelte:27` (same as used at)
+    - within: `<ChartWidget>` at `src/routes/utils/dashboard/Dashboard.svelte:112`
+    - on screen: a «Sales Report» in «$45,385 · Sales this week» on `/`
+  ```
+  - **used at**: the innermost instance the chain names, where it is written. The first frame is skipped when it is inside a component's definition: the element's own tag (Svelte's `loc`), or an unnamed instance whose literal the resolver found in another file. Then the next frame is the instance.
+  - **defined in**: that definition's file. It is marked *shared* only on evidence: the literal is written outside it, the rule behind `inside` in the note above, now also applied to an unnamed first frame (the Chats badge's `badge.tsx`). For a library component it is the package (`` package `flowbite-svelte` ``), never a node_modules path.
+  - **text at / data at**: the resolved locations, as before.
+  - **within**: the rest of the chain, outwards, in Stage 0's wording.
+  - The preamble gets one line, only when some element is laid out code-first: prefer the "used at", "text at" and "data at" locations, and do not edit a component marked shared unless the request is about all its uses.
+- **Snippets.** The resolver already reads the chain files and the data modules they import. It now keeps the line it points at, as `ResolvedLocation.snippet` and `CodeFrame.snippet` ([session-format.md](session-format.md#elementinfo)): one line, whitespace-collapsed, at most 200 characters, with the lines around it when it is shorter than 16 characters (a bare `Export`, `badge: '3',`). It reads nothing more. The code-first layout shows them next to "used at", "text at" and "data at". Vue and React 19 frames have no line, so their "used at" names the instance (`` `<VaButton>` ``) instead.
+- **What stays as it was.**
+  - Elements without code information (production builds, stacks without dev metadata) render exactly as before. A spec with no such element is byte-identical, preamble included.
+  - `layout: "dom-first"` renders the spec as it was before this note (Stage 0's layout plus the two wordings above), without snippets.
+  - The classic format is unchanged.
+  - The CLI, the MCP server and the extension render the core default.
+- **Privacy.** Snippets are the user's own source lines. So `session.json` and the spec now get the lines they point at, not only paths and line numbers (this amends the route-3 privacy bullet above). They go wherever the session goes: the local folder, the clipboard, the MCP client, or the issue that `pointcast issue` files in the repository they were read from. The rest of each file is never kept, and a sensitive element gets no snippet (D8: its line could hold the very text capture redacted).
+- **Not evaluated; the evaluation decides the default.** Stage 0 tested the chain as one `code:` line. Roles, the preamble line and snippets are new. Two kinds of case pull in opposite directions:
+  - «Users» and «Sales this week»: "used at" is a library component inside the app's card (`ProductMetricCard.svelte:11`, `ChartWidget.svelte:19`), and the right edit is the card's instance in "within" or at "text at".
+  - «Top customers»: "used at" is right (`Stats.svelte:55`), although the text is written elsewhere.
+
+  That is why the shared mark needs evidence and is never inferred from where the text is. The next evaluation compares `code-first` with `dom-first` on the same sessions and harness as Stage 0, and its result decides the default. Until then the default is `code-first`.
 
 ## D10. Tooling and conventions
 

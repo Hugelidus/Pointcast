@@ -3,7 +3,7 @@ import { deicticsForLanguage } from "./deictics";
 import { formatClock } from "./describe";
 import { fuse, type FuseOptions } from "./fuse";
 import { escapeMarkdown, inlineText } from "./markdown";
-import { renderRequests } from "./requests";
+import { renderRequests, type RequestsLayout } from "./requests";
 import type { CapturedEvent, SessionFile, WordsFile } from "./schema";
 import { renderTranscript } from "./transcript";
 
@@ -16,8 +16,17 @@ import { renderTranscript } from "./transcript";
  */
 export type RenderFormat = "classic" | "requests";
 
+/**
+ * The requests format's layout for elements with code information (see RequestsLayout):
+ * "code-first" (the default, 2026-09-27) or "dom-first" (the spec Stage 0 evaluated, kept so an
+ * evaluation can compare them). Elements without code information render the same in both, and
+ * the classic format ignores it.
+ */
+export type RenderLayout = RequestsLayout;
+
 export interface RenderOptions {
   format: RenderFormat;
+  layout: RenderLayout;
   /**
    * Passed to fuse(); missing fields use DEFAULT_FUSE_OPTIONS, except `deictics`, which
    * defaults to the transcript language's list (deicticsForLanguage).
@@ -35,6 +44,7 @@ export interface RenderOptions {
 
 export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
   format: "requests",
+  layout: "code-first",
   fuse: {},
   markerBudget: 80,
   htmlBudget: 300,

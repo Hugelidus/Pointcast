@@ -1,6 +1,14 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { estimateTokens, fuse, renderMarkdown, type RenderFormat, type SessionFile, type WordsFile } from "@pointcast/core";
+import {
+  estimateTokens,
+  fuse,
+  renderMarkdown,
+  type RenderFormat,
+  type RenderLayout,
+  type SessionFile,
+  type WordsFile,
+} from "@pointcast/core";
 import { readAudioSamples } from "../audio/read-audio";
 import { CliError } from "../errors";
 import { resolveWithRepo, type LocalResolution } from "../resolve/local";
@@ -23,6 +31,8 @@ export interface ProcessOptions {
   toStdout: boolean;
   /** `--format`: passed straight through to renderMarkdown (RenderFormat; default "requests"). */
   format?: RenderFormat;
+  /** `--layout`: passed straight through to renderMarkdown (RenderLayout; default "code-first"). */
+  layout?: RenderLayout;
   /**
    * Project folder to resolve the recording's code pointers in before rendering (route 1):
    * `--repo`, explicit, or the user's current directory, a guess. Omitted: no resolution.
@@ -65,7 +75,10 @@ export async function runProcess(options: ProcessOptions): Promise<ProcessResult
 
   // Resolved locations are render-time data: session.json stays exactly as it was recorded.
   const resolution = options.repo ? await resolveWithRepo(session, options.repo.root, options.repo) : undefined;
-  const markdown = renderMarkdown(resolution?.session ?? session, words, options.format ? { format: options.format } : {});
+  const markdown = renderMarkdown(resolution?.session ?? session, words, {
+    ...(options.format ? { format: options.format } : {}),
+    ...(options.layout ? { layout: options.layout } : {}),
+  });
   // renderMarkdown runs fuse() internally (with the same defaults) to place events in the
   // transcript; it has no way to hand those placements back out, so this recomputes them —
   // cheap for a session's worth of events, and deterministic, so the counts always match what

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { codePointerLines } from "./code-pointer";
+import { codeFirstLines, codePointerLines } from "./code-pointer";
 import { renderMarkdown } from "./render";
-import { FLOWBITE, SHADCN, memoryReader } from "./resolve/eval-fixtures";
+import { FLOWBITE, SHADCN, VUESTIC, memoryReader } from "./resolve/eval-fixtures";
 import { resolveElement, resolveSession } from "./resolve/resolve";
 import type { CapturedEvent, ElementInfo, SessionFile, Word, WordsFile } from "./schema";
 
@@ -121,9 +121,10 @@ function el(tag: string, text: string, extra: Partial<ElementInfo>): ElementInfo
 }
 
 describe("code pointer rendering", () => {
-  it("renders the Stage 0 chain and the resolved lines in the requests spec", async () => {
+  it("renders the Stage 0 chain and the resolved lines in the dom-first layout, as before snippets existed", async () => {
     const resolved = await resolveSession(FLOWBITE_SESSION, memoryReader(FLOWBITE), "repo");
-    const md = renderMarkdown(resolved, FLOWBITE_WORDS, { format: "requests" });
+    const md = renderMarkdown(resolved, FLOWBITE_WORDS, { format: "requests", layout: "dom-first" });
+    // Unchanged since the code pointer was built: the snapshot file predates the code-first layout.
     await expect(md).toMatchFileSnapshot("__snapshots__/code-pointer.requests.md");
   });
 
@@ -224,5 +225,177 @@ describe("code pointer rendering", () => {
 
   it("adds nothing to elements recorded before renderedBy and resolved existed", () => {
     expect(codePointerLines(el("h1", "Settings", { component: { framework: "svelte", name: "Page", file: "src/App.svelte", line: 3 } }))).toEqual([]);
+  });
+});
+
+function sessionOf(events: CapturedEvent[]): SessionFile {
+  return { ...FLOWBITE_SESSION, id: "2026-09-27_07-00-00", events };
+}
+
+/** The element's code-first lines once a session holding it is resolved against `files`. */
+async function codeFirst(element: ElementInfo, files: Record<string, string>): Promise<string[]> {
+  const resolved = await resolveSession(sessionOf([point("e1", 0, element)]), memoryReader(files), "repo");
+  return codeFirstLines(resolved.events[0].element);
+}
+
+/** shadcn-admin's Chats badge as recorded, with the chain Stage 0 used (the probe's nameless first frame). */
+const CHATS_BADGE: ElementInfo = {
+  tag: "span",
+  text: "3",
+  selector: 'a[href="/chats"] > span:nth-of-type(2)',
+  selectorUnique: true,
+  path: "div#root › ul › li[4] › span[2]",
+  html: "<span>3</span>",
+  component: { framework: "react", name: "Badge" },
+  renderedBy: [
+    { file: "src/components/ui/badge.tsx", line: 37 },
+    { component: "Badge", file: "src/components/layout/nav-group.tsx", line: 62 },
+    { component: "NavBadge", file: "src/components/layout/nav-group.tsx", line: 77 },
+    { component: "NavGroup", file: "src/components/layout/app-sidebar.tsx", line: 28 },
+  ],
+};
+
+/** The same app's «You made 265 sales this month.» as a production build records it: no code information. */
+const RECENT_SALES: ElementInfo = {
+  tag: "div",
+  text: "You made 265 sales this month.",
+  context: "Recent Sales",
+  selector: "main > div:nth-of-type(2) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(2)",
+  selectorUnique: true,
+  path: "main › div › div[2] › div › div › div[2]",
+  html: "<div>You made 265 sales this month.</div>",
+};
+
+const SHADCN_WORDS: WordsFile = {
+  schemaVersion: 1,
+  engine: "local:Xenova/whisper-base",
+  language: "es",
+  words: [
+    w(" Quita", 0, 300), w(" este", 300, 500), w(" número", 500, 900), w(" del", 900, 1000), w(" menú.", 1000, 1500),
+    w(" Y", 3000, 3100), w(" este", 3100, 3300), w(" texto,", 3300, 3700), w(" cámbialo", 3700, 4200), w(" por", 4200, 4400),
+    w(" últimas", 4400, 4800), w(" ventas", 4800, 5100), w(" del", 5100, 5200), w(" mes.", 5200, 5600),
+  ],
+};
+
+describe("code-first layout (the requests default)", () => {
+  it("renders the flowbite session code-first", async () => {
+    const resolved = await resolveSession(FLOWBITE_SESSION, memoryReader(FLOWBITE), "repo");
+    await expect(renderMarkdown(resolved, FLOWBITE_WORDS)).toMatchFileSnapshot("__snapshots__/code-pointer.requests.code-first.md");
+  });
+
+  it("flowbite «Sales Report»: the exact instance and its line; the shared More only as its definition", async () => {
+    expect(await codeFirst(FLOWBITE_SESSION.events[0].element, FLOWBITE)).toEqual([
+      'used at: `src/lib/ChartWidget.svelte:27` — `<More title="Sales Report" href="#top" />`',
+      "defined in: `src/lib/More.svelte` (shared — do not change it unless asked)",
+      "text at: `src/lib/ChartWidget.svelte:27` (same as used at)",
+      "within: `<ChartWidget>` at `src/routes/utils/dashboard/Dashboard.svelte:112`",
+    ]);
+  });
+
+  it("flowbite «Sales this week»: the library P where the app uses it, the text where the instance passes it", async () => {
+    const resolved = await resolveSession(sessionOf([FLOWBITE_SESSION.events[3]]), memoryReader(FLOWBITE), "repo");
+    expect(codeFirstLines(resolved.events[0].element)).toEqual([
+      'used at: `src/lib/ChartWidget.svelte:19` — `<P class="text-base font-light text-gray-500 dark:text-gray-300">{subtitle}</P>`',
+      "defined in: package `flowbite-svelte`",
+      'text at: `src/routes/utils/dashboard/Dashboard.svelte:112` — `<ChartWidget value={12.5} {chartOptions} title="$45,385" subtitle="Sales this week" />`',
+      "within: `<ChartWidget>` at `src/routes/utils/dashboard/Dashboard.svelte:112` ← `<Dashboard>` at `src/routes/(sidebar)/+page.svelte:14`",
+    ]);
+  });
+
+  it("tells apart two instances of the shared More: one definition, two call sites", async () => {
+    const other: ElementInfo = {
+      ...FLOWBITE_SESSION.events[0].element,
+      context: "Sales by category · Desktop PC",
+      renderedBy: [
+        { component: "More", file: "src/lib/CategorySalesReport.svelte", line: 41 },
+        { component: "CategorySalesReport", file: DASHBOARD, line: 158 },
+        { component: "Dashboard", file: PAGE, line: 14 },
+      ],
+    };
+    expect(await codeFirst(other, FLOWBITE)).toEqual([
+      'used at: `src/lib/CategorySalesReport.svelte:41` — `<More title="Sales Report" href="#top" />`',
+      "defined in: `src/lib/More.svelte` (shared — do not change it unless asked)",
+      "text at: `src/lib/CategorySalesReport.svelte:41` (same as used at)",
+      "within: `<CategorySalesReport>` at `src/routes/utils/dashboard/Dashboard.svelte:158`",
+    ]);
+  });
+
+  it("shadcn Chats badge: the NavBadge call site, the shared badge.tsx, and the sidebar data line", async () => {
+    expect(await codeFirst(CHATS_BADGE, SHADCN)).toEqual([
+      "used at: `src/components/layout/nav-group.tsx:62` — `return <Badge className='rounded-full px-1 py-0 text-xs'>{children}</Badge>`",
+      "defined in: `src/components/ui/badge.tsx` (shared — do not change it unless asked)",
+      "data at: `src/components/layout/data/sidebar-data.ts:73` — `url: '/chats', badge: '3', icon: MessagesSquare,`",
+      "within: `<NavGroup>` at `src/components/layout/app-sidebar.tsx:28`",
+    ]);
+  });
+
+  it("vuestic «Export»: files only, so the instance is named; the text line is quoted", async () => {
+    const exportButton = el("button", "Export", {
+      component: { framework: "vue", name: "VaButton" },
+      renderedBy: [
+        { component: "VaButton", file: "src/pages/admin/dashboard/cards/RevenueReport.vue" },
+        { component: "RevenueReport", file: "src/pages/admin/dashboard/Dashboard.vue" },
+        { component: "Dashboard", file: "src/layouts/AppLayout.vue" },
+      ],
+    });
+    expect(await codeFirst(exportButton, VUESTIC)).toEqual([
+      "used at: `src/pages/admin/dashboard/cards/RevenueReport.vue` — `<VaButton>`",
+      'text at: `src/pages/admin/dashboard/cards/RevenueReport.vue:7` — `<VaButton class="h-2" size="small" preset="primary" @click="exportAsCSV">Export</VaButton>`',
+      "within: `<RevenueReport>` in `src/pages/admin/dashboard/Dashboard.vue` ← `<Dashboard>` in `src/layouts/AppLayout.vue`",
+    ]);
+  });
+
+  it("without source read (no snippets, nothing resolved): no shared mark without evidence", () => {
+    // A Svelte tag written in a component, nothing resolved: its file is the definition, not marked shared.
+    const heading = el("h1", "Settings", {
+      component: { framework: "svelte", name: "Page", file: "src/lib/Page.svelte", line: 3 },
+      renderedBy: [{ component: "Page", file: "src/routes/+page.svelte", line: 5 }],
+    });
+    expect(codeFirstLines(heading)).toEqual(["used at: `src/routes/+page.svelte:5` — `<Page>`", "defined in: `src/lib/Page.svelte`"]);
+    // A nameless first frame without evidence stays the instance (the shadcn chart, recharts' BarChart).
+    const chart = el("div", "", {
+      renderedBy: [
+        { file: "src/features/dashboard/components/overview.tsx", line: 57 },
+        { component: "Overview", file: "src/features/dashboard/index.tsx", line: 168 },
+      ],
+    });
+    expect(codeFirstLines(chart)).toEqual([
+      "used at: `src/features/dashboard/components/overview.tsx:57`",
+      "within: `<Overview>` at `src/features/dashboard/index.tsx:168`",
+    ]);
+  });
+
+  it("renders the shadcn badge code-first next to an element without code information, which stays DOM-first", async () => {
+    const recorded = sessionOf([point("e1", 400, CHATS_BADGE), point("e2", 3200, RECENT_SALES)]);
+    const resolved = await resolveSession(recorded, memoryReader(SHADCN), "repo");
+    const md = renderMarkdown(resolved, SHADCN_WORDS);
+    await expect(md).toMatchFileSnapshot("__snapshots__/code-pointer.shadcn.code-first.md");
+
+    // The element without code information: exactly what the requests format rendered before.
+    const noCode = [
+      "- [a] div «You made 265 sales this month.» in «Recent Sales» on `/`",
+      "  - in: `main › div › div[2] › div › div › div[2]`",
+    ].join("\n");
+    expect(md).toContain(`\n\n${noCode}\n\n`);
+    expect(renderMarkdown(resolved, SHADCN_WORDS, { layout: "dom-first" })).toContain(`\n\n${noCode}\n\n`);
+  });
+
+  it("never quotes source for a sensitive element, even from a hand-edited session", () => {
+    const field = el("input", "", {
+      sensitive: true,
+      renderedBy: [{ component: "TokenField", file: "src/Settings.svelte", line: 4, snippet: "<TokenField value=\"sk-123\" />" }],
+      resolved: [{ kind: "text", file: "src/Settings.svelte", line: 4, via: "repo", snippet: "<TokenField value=\"sk-123\" />" }],
+    });
+    expect(codeFirstLines(field)).toEqual([
+      "used at: `src/Settings.svelte:4` — `<TokenField>`",
+      "text at: `src/Settings.svelte:4` (same as used at)",
+    ]);
+  });
+
+  it("renders a session without code information byte-identical in both layouts, without the code preamble line", () => {
+    const plain = sessionOf([point("e1", 3200, RECENT_SALES)]);
+    const md = renderMarkdown(plain, SHADCN_WORDS);
+    expect(md).toBe(renderMarkdown(plain, SHADCN_WORDS, { layout: "dom-first" }));
+    expect(md).not.toContain("used at");
   });
 });

@@ -1,5 +1,6 @@
-import type { CapturedEvent, ElementInfo, ResolvedLocation, SessionFile } from "../schema";
-import { codeChain } from "./chain";
+import { oneLine, truncate } from "../markdown";
+import type { CapturedEvent, CodeFrame, ElementInfo, ResolvedLocation, SessionFile } from "../schema";
+import { cleanPath, codeChain } from "./chain";
 
 /**
  * Resolves pointed elements to code locations: pure, with file access injected, so every route
@@ -32,6 +33,8 @@ export type SourceVia = ResolvedLocation["via"];
  *    import (one hop), pointing at the element's text next to it when it is there -> "data"
  *    outside the chain (the Chats badge: `badge: '3'` in sidebar-data.ts), "text" inside.
  * Only chain files and their direct imports are read: never a search of the whole project.
+ * Each location carries its `snippet` (sourceSnippet), taken from the lines already read, except
+ * for a sensitive element: its source line could hold the very text D8 keeps out of a session.
  */
 export async function resolveElement(
   element: ElementInfo,
@@ -45,9 +48,10 @@ export async function resolveElement(
     if (source !== undefined) chain.set(file, splitLines(source));
   }
   if (chain.size === 0) return [];
-  const at = (kind: ResolvedLocation["kind"], hit: Hit): ResolvedLocation[] => [
-    { kind, file: hit.file, line: hit.line, via },
-  ];
+  const at = (kind: ResolvedLocation["kind"], hit: Hit, files: ReadonlyMap<string, string[]> = chain): ResolvedLocation[] => {
+    const snippet = element.sensitive ? undefined : sourceSnippet(files.get(hit.file) ?? [], hit.line);
+    return [{ kind, file: hit.file, line: hit.line, via, ...(snippet === undefined ? {} : { snippet }) }];
+  };
 
   const text = selectedText ?? element.text;
   for (const phrase of phrases(text)) {
@@ -76,7 +80,7 @@ export async function resolveElement(
           if (pattern.test(lines[i])) near.push(i + 1);
         }
       }
-      return at(chain.has(hit.file) ? "text" : "data", { file: hit.file, line: near.length === 1 ? near[0] : hit.line });
+      return at(chain.has(hit.file) ? "text" : "data", { file: hit.file, line: near.length === 1 ? near[0] : hit.line }, pool);
     }
   }
   return [];
@@ -84,8 +88,9 @@ export async function resolveElement(
 
 /**
  * A copy of the session with `ElementInfo.resolved` set for every element that has a chain and
- * whose chain files could be read; nothing is mutated. An element keeps what it had when none of
- * its chain files was readable (e.g. resolved earlier through another route), and loses
+ * whose chain files could be read, and a `snippet` on each `renderedBy` frame with a line whose
+ * file was read (not for sensitive elements, D8); nothing is mutated and nothing else is read. An element keeps what it had when
+ * none of its chain files was readable (e.g. resolved earlier through another route), and loses
  * `resolved` when the source was read and nothing unambiguous was found.
  */
 export async function resolveSession(session: SessionFile, reader: SourceReader, via: SourceVia): Promise<SessionFile> {
@@ -96,7 +101,13 @@ export async function resolveSession(session: SessionFile, reader: SourceReader,
       const sources = await Promise.all(files.map((file) => cached.read(file)));
       if (sources.every((source) => source === undefined)) return event;
       const resolved = await resolveElement(event.element, cached, via, event.selection?.text);
+      const read = new Map<string, string[]>();
+      files.forEach((file, i) => {
+        const source = sources[i];
+        if (source !== undefined) read.set(file, splitLines(source));
+      });
       const { resolved: _previous, ...element } = event.element;
+      if (Array.isArray(element.renderedBy) && !element.sensitive) element.renderedBy = withSnippets(element.renderedBy, read);
       return { ...event, element: resolved.length > 0 ? { ...element, resolved } : element };
     }),
   );
@@ -143,7 +154,48 @@ export function cachingReader(reader: SourceReader): SourceReader {
   };
 }
 
+/** Longest snippet kept and rendered (CodeFrame.snippet, ResolvedLocation.snippet). */
+export const MAX_SNIPPET_CHARS = 200;
+
+/** A line shorter than this says little alone ("Export", "badge: '3',"): its neighbours come with it. */
+const SHORT_LINE_CHARS = 16;
+
+/**
+ * The source at a 1-based line, as the spec quotes it: the line, whitespace-collapsed, plus the
+ * lines just before and after it (when not blank) if it is shorter than SHORT_LINE_CHARS, cut to
+ * MAX_SNIPPET_CHARS. undefined for a blank line or a line past the end.
+ */
+export function sourceSnippet(lines: readonly string[], line: number): string | undefined {
+  const own = oneLine(lines[line - 1] ?? "");
+  if (own === "") return undefined;
+  const text =
+    own.length >= SHORT_LINE_CHARS
+      ? own
+      : [lines[line - 2], own, lines[line]]
+          .map((around) => oneLine(around ?? ""))
+          .filter((around) => around !== "")
+          .join(" ");
+  return truncate(text, MAX_SNIPPET_CHARS);
+}
+
 // ------------------------------------------------------------------------------------ internals
+
+/**
+ * renderedBy with a fresh `snippet` on each frame with a line whose file was read; any other frame
+ * is kept as it was. Paths are matched the way chainFiles builds them.
+ */
+function withSnippets(frames: readonly CodeFrame[], read: ReadonlyMap<string, string[]>): CodeFrame[] {
+  return frames.map((frame) => {
+    if (typeof frame !== "object" || frame === null || typeof frame.file !== "string") return frame;
+    const path = safePath(cleanPath(frame.file));
+    const lines = path === undefined ? undefined : read.get(path);
+    if (lines === undefined) return frame;
+    const { snippet: _previous, ...rest } = frame;
+    const line = frame.line;
+    const snippet = typeof line === "number" && Number.isInteger(line) && line > 0 ? sourceSnippet(lines, line) : undefined;
+    return snippet === undefined ? rest : { ...rest, snippet };
+  });
+}
 
 interface Hit {
   file: string;
@@ -224,18 +276,30 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** The data modules the chain files import directly (one hop), read through the reader. */
+/**
+ * The data modules the chain files import directly (one hop), read through the reader.
+ *
+ * An extensionless specifier ("./Dashboard") is tried as ".ts", then ".js" (importCandidates):
+ * on a Vite dev server, a component that only exists as "Dashboard.tsx" is still served at
+ * "Dashboard.js?raw" (Vite's own resolver falls back through its extension list), so the ".js"
+ * guess "succeeds" with the exact bytes of a file already in the chain. That is an alias, not a
+ * second file, and must not be added: it would make an unambiguous href look like it hit twice
+ * (see resolve.test.ts, "does not mistake a dev server's aliased extension for a second file").
+ */
 async function importedData(chain: ReadonlyMap<string, string[]>, reader: SourceReader): Promise<Map<string, string[]>> {
   const found = new Map<string, string[]>();
+  const knownContent = new Set([...chain.values()].map((lines) => lines.join("\n")));
   for (const [file, lines] of chain) {
     for (const specifier of importSpecifiers(lines)) {
       for (const candidate of importCandidates(file, specifier)) {
         if (chain.has(candidate) || found.has(candidate)) break;
         const source = await readSource(reader, candidate);
-        if (source !== undefined) {
-          found.set(candidate, splitLines(source));
-          break;
-        }
+        if (source === undefined) continue;
+        const candidateLines = splitLines(source);
+        if (knownContent.has(candidateLines.join("\n"))) continue;
+        found.set(candidate, candidateLines);
+        knownContent.add(candidateLines.join("\n"));
+        break;
       }
     }
   }

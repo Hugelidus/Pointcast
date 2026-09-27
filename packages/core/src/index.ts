@@ -37,5 +37,6 @@ export {
   estimateTokens,
   renderMarkdown,
   type RenderFormat,
+  type RenderLayout,
   type RenderOptions,
 } from "./render";

@@ -1,4 +1,4 @@
-import { codePointerLines } from "./code-pointer";
+import { codeFirstLines, codePointerLines } from "./code-pointer";
 import { elementKey, elementText, urlLabel } from "./describe";
 import { htmlAddsInformation, htmlSnippet, searchHints, stylesLine } from "./element-hints";
 import type { Placement } from "./fuse";
@@ -17,11 +17,22 @@ import { usesLeadingSpaces } from "./word-text";
  * not audit the recording (the classic format still does that).
  */
 
+/**
+ * How an element with code information (`renderedBy`, `resolved`) is laid out; elements without
+ * it always get the DOM-first layout.
+ * - code-first: its code locations by role (used at, defined in, text at, data at, within) with
+ *   their source lines, then what it is on screen.
+ * - dom-first: the element as seen on screen, with the code pointer as one `code:` line and the
+ *   `text at:`/`data at:` lines, no source lines (the layout Stage 0 evaluated).
+ */
+export type RequestsLayout = "code-first" | "dom-first";
+
 export interface RequestsOptions {
   /** A pause this long ends a sentence when the engine did not punctuate. */
   paragraphPauseMs: number;
   /** Maximum length of a quoted selection. */
   selectionBudget: number;
+  layout: RequestsLayout;
 }
 
 /** Element text in a descriptor: a label to recognize it, not the full content. */
@@ -33,6 +44,10 @@ const PREAMBLE = [
   "Each request below quotes what the user said (speech-to-text, so words may be misheard) and lists the page elements they pointed at while saying it; [a], [b]… in the quote mark the moment they pointed.",
   "Change only the referenced elements, and only as asked. If something is ambiguous, ask before editing.",
 ];
+
+/** Added to the preamble when at least one element is laid out code-first. */
+const CODE_FIRST_PREAMBLE =
+  'Where the code is known, an element starts with it: prefer its "used at", "text at" and "data at" locations, and do not edit a component marked shared unless the request is about all its uses.';
 
 interface Pointed {
   event: CapturedEvent;
@@ -52,7 +67,8 @@ export function renderRequests(
   options: RequestsOptions,
 ): string[] {
   const units = buildUnits(events, words, placements, options.paragraphPauseMs);
-  const blocks = ["# UI change requests", PREAMBLE.join("\n")];
+  const codeFirst = options.layout === "code-first" && events.some((event) => codeFirstLines(event.element).length > 0);
+  const blocks = ["# UI change requests", [...PREAMBLE, ...(codeFirst ? [CODE_FIRST_PREAMBLE] : [])].join("\n")];
   if (units.length === 0) return [...blocks, "_Nothing was said or pointed at._"];
 
   const spaced = usesLeadingSpaces(words);
@@ -170,10 +186,15 @@ function elementLines(
   const element = event.element;
   const page = codeSpan(urlLabel(event.url));
   const notes = gestureNotes(group.map((item) => item.event), options);
-  const head = `- [${tag}] ${descriptor(element)}${within(element)}${notes} on ${page}`;
+  const onScreen = `${descriptor(element)}${within(element)}${notes} on ${page}`;
+  // Code-first only where there is code to lead with, and only where the element is described in
+  // full: a repeat is a one-line back-reference in both layouts.
+  const code = options.layout === "code-first" && describedIn === undefined ? codeFirstLines(element) : [];
 
+  const head = code.length > 0 ? `- [${tag}] ${label(element)} → code:` : `- [${tag}] ${onScreen}`;
   const details: string[] = [];
-  if (describedIn === undefined) details.push(...identification(event));
+  if (code.length > 0) details.push(...code, `on screen: ${onScreen}`, ...identification(event, false));
+  else if (describedIn === undefined) details.push(...identification(event, true));
   if (unit.sentence) {
     const { from, to } = unit.sentence;
     const noun = spokenNoun(words, placement.wordIndex, from, to);
@@ -192,6 +213,12 @@ function elementLines(
 
   const repeat = describedIn === undefined ? "" : ` (same element as in request ${describedIn})`;
   return [head + repeat, ...details.map((line) => `  - ${line}`)];
+}
+
+/** «Export» for the code-first head, or the tag when there is neither text nor label. */
+function label(element: ElementInfo): string {
+  const text = oneLine(elementText(element));
+  return text === "" ? escapeMarkdown(element.tag) : `«${escapeMarkdown(truncate(text, DESCRIPTOR_TEXT_BUDGET))}»`;
 }
 
 /** `button «Export»`, or just the tag when there is neither text nor label. */
@@ -225,14 +252,17 @@ function gestureNotes(events: readonly CapturedEvent[], options: RequestsOptions
   return events.every((e) => e.gesture === "click") ? " (plain click)" : "";
 }
 
-/** How to find the element: grep keys, location, look, and HTML only when it adds something. */
-function identification(event: CapturedEvent): string[] {
+/**
+ * How to find the element: grep keys, location, look, and HTML only when it adds something.
+ * `codePointer`: the DOM-first `code:`/`text at:` lines (code-first puts its own lines first).
+ */
+function identification(event: CapturedEvent, codePointer: boolean): string[] {
   const element = event.element;
   const lines: string[] = [];
   const hints = searchHints(element);
   if (hints.length > 0) lines.push(`find: ${hints.join(" · ")}`);
   // After find:, where Stage 0 placed them; nothing for sessions without renderedBy/resolved.
-  lines.push(...codePointerLines(element));
+  if (codePointer) lines.push(...codePointerLines(element));
   lines.push(`in: ${codeSpan(element.path)}`);
   // A selector is the last resort (it is often nth-of-type soup): only when nothing above names it.
   if (hints.length === 0 && elementText(element) === "") {

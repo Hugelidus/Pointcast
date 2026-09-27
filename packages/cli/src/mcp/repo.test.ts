@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { projectWith, sessionWithChain, SOURCES, TOOLBAR } from "../resolve/test-support";
+import { EXPORT_SNIPPET, projectWith, sessionWithChain, SOURCES, TOOLBAR } from "../resolve/test-support";
 import { getElement } from "./get-element";
 import { createServer } from "./server";
 import { getSession } from "./sessions";
@@ -47,7 +47,7 @@ describe("MCP tools resolve code locations in the project (route 1)", () => {
   it("get_element fills element.resolved", async () => {
     const { event, warning } = await getElement(sessionDir, "e2", { repo: { root: repo, explicit: true } });
     expect(warning).toBeUndefined();
-    expect(event.element.resolved).toEqual([{ kind: "text", file: TOOLBAR, line: 4, via: "repo" }]);
+    expect(event.element.resolved).toEqual([{ kind: "text", file: TOOLBAR, line: 4, via: "repo", snippet: EXPORT_SNIPPET }]);
   });
 
   it("over the wire: the server's project by default, a 'repo' argument when given, the warning on top", async () => {
@@ -61,7 +61,7 @@ describe("MCP tools resolve code locations in the project (route 1)", () => {
     expect(wrong.split("\n")[0]).toMatch(/^> \*\*Warning:\*\*/);
 
     const element = textOf(await client.callTool({ name: "get_element", arguments: { id: "latest", eventId: "e2", repo } }));
-    expect(JSON.parse(element).element.resolved).toEqual([{ kind: "text", file: TOOLBAR, line: 4, via: "repo" }]);
+    expect(JSON.parse(element).element.resolved).toEqual([{ kind: "text", file: TOOLBAR, line: 4, via: "repo", snippet: EXPORT_SNIPPET }]);
 
     const missing = await client.callTool({ name: "get_session", arguments: { id: "latest", repo: join(repo, "nope") } });
     expect(missing.isError).toBe(true);

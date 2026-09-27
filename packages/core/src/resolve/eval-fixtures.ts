@@ -1,7 +1,7 @@
 import type { SourceReader } from "./resolve";
 
 /**
- * Test fixtures: the few source lines the resolver needs from two of the evaluation apps
+ * Test fixtures: the few source lines the resolver needs from the three evaluation apps
  * (eval/.apps, see docs/eval/stage0-code-pointer-2026-09-27.md), copied verbatim at their real
  * line numbers. Every other line is blank, so a location found here is the one found in the app.
  */
@@ -111,6 +111,21 @@ export const SHADCN: Record<string, string> = {
     78: "          url: '/users',",
     79: "          icon: Users,",
     80: "        },",
+  }),
+};
+
+/** epicmaxco/vuestic-admin (Vue 3: the chain gives files only, no lines). */
+export const VUESTIC: Record<string, string> = {
+  "src/pages/admin/dashboard/cards/RevenueReport.vue": sparse({
+    7: '        <VaButton class="h-2" size="small" preset="primary" @click="exportAsCSV">Export</VaButton>',
+    14: '          <p class="whitespace-nowrap mt-2">Total earnings</p>',
+  }),
+  "src/pages/admin/dashboard/Dashboard.vue": sparse({
+    2: "import RevenueUpdates from './cards/RevenueReport.vue'",
+    16: '      <RevenueUpdates class="w-full sm:w-[70%]" />',
+  }),
+  "src/layouts/AppLayout.vue": sparse({
+    24: "          <RouterView />",
   }),
 };
 

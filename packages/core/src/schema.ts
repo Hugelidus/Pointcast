@@ -100,6 +100,13 @@ export interface CodeFrame {
   file: string;
   line?: number;
   column?: number;
+  /**
+   * The source at `line`: that line, whitespace-collapsed and cut to 200 characters, with the
+   * lines around it when it is too short to say anything alone (a bare "Export"). Set by the
+   * resolver for a frame with a line whose file it read; absent otherwise, and in sessions
+   * resolved before 2026-09-27.
+   */
+  snippet?: string;
 }
 
 /** A location in `ElementInfo.resolved`. */
@@ -114,6 +121,8 @@ export interface ResolvedLocation {
   line: number;
   /** Where the source was read. */
   via: "repo" | "dev-server" | "github";
+  /** The source at `line`, as in `CodeFrame.snippet`. Absent in sessions resolved before 2026-09-27. */
+  snippet?: string;
 }
 
 /** Dev-mode framework information for an element (`ElementInfo.component`). */

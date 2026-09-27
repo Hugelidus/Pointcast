@@ -11,8 +11,9 @@ import { cachingReader, projectMatch, resolveSession, type CapturedEvent, type S
  * Other dev servers (webpack, Next.js) have no such endpoint, and guessing their source maps is
  * not worth it: they get "not available" and the spec stays as it was.
  *
- * Privacy: the source text stays in memory for the few ms the resolver needs it; only paths and
- * line numbers reach the spec. Nothing is logged, saved or sent anywhere else.
+ * Privacy: the source text stays in memory for the few ms the resolver needs it; only paths, line
+ * numbers and the one source line of each location (a snippet, never for sensitive elements)
+ * reach the spec. Nothing is logged, saved or sent anywhere else.
  */
 
 /** Stop -> clipboard stays fast: every dev server read of one session shares this budget. */

@@ -33,6 +33,9 @@ export const SOURCES: Record<string, string> = {
   ].join("\n"),
 };
 
+/** The resolver's snippet for that line: "Export" alone says little, so the lines around it come too. */
+export const EXPORT_SNIPPET = '<button type="button" id="export-btn"> Export </button>';
+
 /** A scratch copy of the fixture session whose e2 has `renderedBy`; returns its folder. */
 export function sessionWithChain(): string {
   const dir = mkdtempSync(join(tmpdir(), "pointcast-chain-session-"));

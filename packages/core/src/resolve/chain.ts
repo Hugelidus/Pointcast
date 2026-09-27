@@ -18,6 +18,8 @@ export interface ChainFrame {
   /** Project-relative, forward slashes, no leading slash. */
   file: string;
   line?: number;
+  /** The source at `line`, from `CodeFrame.snippet` (set by the resolver). */
+  snippet?: string;
 }
 
 /** At most this many app-owned frames (Stage 0). */
@@ -50,10 +52,11 @@ export function codeChain(element: ElementInfo): ChainFrame[] {
   const ownFile = typeof own?.file === "string" && own.file !== "" ? cleanPath(own.file) : undefined;
   const ownPackage = ownFile === undefined ? undefined : libraryPackage(ownFile);
 
-  const raw: { file: string; line?: number; component?: string; host?: boolean }[] = given.map((frame) => ({
+  const raw: { file: string; line?: number; component?: string; host?: boolean; snippet?: string }[] = given.map((frame) => ({
     file: cleanPath(frame.file),
     line: positiveInteger(frame.line),
     component: typeof frame.component === "string" && frame.component !== "" ? frame.component : undefined,
+    snippet: typeof frame.snippet === "string" && frame.snippet.trim() !== "" ? frame.snippet : undefined,
   }));
   // Only a file:line is the element's own location (Svelte's loc, React's _debugSource); Vue's
   // file-only component can be the component that renders a slot, not where the tag is written.
@@ -86,6 +89,7 @@ export function codeChain(element: ElementInfo): ChainFrame[] {
       ...(pkg === undefined ? {} : { pkg }),
       file: frame.file,
       ...(frame.line === undefined ? {} : { line: frame.line }),
+      ...(frame.line === undefined || frame.snippet === undefined ? {} : { snippet: frame.snippet }),
     });
     droppedPackage = undefined;
     if (chain.length === MAX_CHAIN_FRAMES) break;

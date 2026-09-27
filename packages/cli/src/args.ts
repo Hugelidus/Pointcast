@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import type { RenderFormat } from "@pointcast/core";
+import type { RenderFormat, RenderLayout } from "@pointcast/core";
 import { CliError } from "./errors";
 import type { EngineName } from "./transcribe";
 
@@ -23,6 +23,8 @@ export type CliCommand =
       toStdout: boolean;
       noCopy?: boolean;
       format?: RenderFormat;
+      /** --layout: code-first (default) or dom-first; kept so evaluations can compare both. */
+      layout?: RenderLayout;
       /** --repo: project folder to resolve code pointers in (default: the current directory). */
       repo?: string;
     } & EngineChoice)
@@ -60,6 +62,7 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
         stdout: { type: "boolean", default: false },
         "no-copy": { type: "boolean", default: false },
         format: { type: "string" },
+        layout: { type: "string" },
         repo: { type: "string" },
         ref: { type: "string" },
         "dry-run": { type: "boolean", default: false },
@@ -102,6 +105,9 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
   if (values.format !== undefined && values.format !== "classic" && values.format !== "requests") {
     throw new CliError(`Unknown --format "${values.format}": expected "classic" or "requests".`);
   }
+  if (values.layout !== undefined && values.layout !== "code-first" && values.layout !== "dom-first") {
+    throw new CliError(`Unknown --layout "${values.layout}": expected "code-first" or "dom-first".`);
+  }
 
   const [command, target, ...extra] = positionals;
   if (extra.length > 0) throw new CliError(`Unexpected extra arguments: ${extra.join(" ")}`);
@@ -119,6 +125,7 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
         // assert the full parsed object with toEqual, so an always-present field would break them.
         ...(values["no-copy"] ? { noCopy: true } : {}),
         ...(values.format !== undefined ? { format: values.format } : {}),
+        ...(values.layout !== undefined ? { layout: values.layout } : {}),
         ...(values.repo !== undefined ? { repo: values.repo } : {}),
         ...choice,
       };
@@ -179,6 +186,8 @@ export const USAGE = [
   "                           (copying is skipped automatically with --stdout, or when no",
   "                           clipboard tool is found)",
   "  --format <classic|requests>  process/issue: Markdown style passed to the renderer (default: requests)",
+  "  --layout <code-first|dom-first>  process: where an element's code is known, lead with it",
+  "                           (code-first, default) or with the on-screen element (dom-first)",
   "  --repo <path>            process/mcp: project folder to resolve code locations in",
   "                           (default: the current directory, when the recording's files are there)",
   "  --repo <owner/name>      issue: GitHub repository to resolve in and file the issue in",

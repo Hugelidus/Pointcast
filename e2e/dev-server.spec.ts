@@ -64,14 +64,29 @@ test("Stop resolves the code pointer from the page's Vite dev server, and the co
     const { sessionId } = await stopFromPopup(popup);
 
     const { session, markdown } = await readSavedSession(popup, downloadsDir, sessionId);
-    // What reached the clipboard is the saved spec, with the chain and the resolved line.
+    // What reached the clipboard is the saved spec, laid out code-first: the instance, the
+    // library it comes from, the resolved line, each with the source line read from the server.
     const copied = (await readE2eRecords(popup)).filter((record) => record.kind === "clipboard");
     expect(copied).toEqual([{ kind: "clipboard", text: markdown }]);
-    expect(markdown).toMatch(/\n {2}- code: [^\n]*`src\/lib\/Toolbar\.svelte:8` ← `<Toolbar>` at `src\/routes\/orders\/\+page\.svelte:21`\n/);
-    expect(markdown).toContain("\n  - text at: `src/lib/Toolbar.svelte:9`\n");
-    expect(session.events[0]?.element.resolved).toEqual([{ kind: "text", file: "src/lib/Toolbar.svelte", line: 9, via: "dev-server" }]);
-    // Only paths and line numbers reach the spec, never the source itself.
-    expect(markdown).not.toContain("exportRows");
+    expect(markdown).toContain(
+      [
+        "\n- [a] «Export» → code:",
+        '  - used at: `src/lib/Toolbar.svelte:8` — `<Button variant="primary" onclick={exportRows}>`',
+        "  - defined in: package `ui-kit`",
+        '  - text at: `src/lib/Toolbar.svelte:9` — `<Button variant="primary" onclick={exportRows}> Export </Button>`',
+        "  - within: `<Toolbar>` at `src/routes/orders/+page.svelte:21`",
+        "  - on screen: button «Export»",
+      ].join("\n"),
+    );
+    expect(session.events[0]?.element.resolved).toEqual([
+      { kind: "text", file: "src/lib/Toolbar.svelte", line: 9, via: "dev-server", snippet: '<Button variant="primary" onclick={exportRows}> Export </Button>' },
+    ]);
+    expect(session.events[0]?.element.renderedBy?.map((frame) => frame.snippet)).toEqual([
+      '<Button variant="primary" onclick={exportRows}>',
+      "<Toolbar {rows} />",
+    ]);
+    // Only the lines the code pointer names reach the spec, never the rest of the source.
+    expect(markdown).not.toContain("download(rows)");
 
     // One line in the popup's details says how it went.
     await expect(popup.locator("#result-code")).toHaveText("Code pointer: 1 location found in the source the dev server serves.");

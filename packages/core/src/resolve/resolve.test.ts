@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CapturedEvent, CodeFrame, ElementInfo, SessionFile } from "../schema";
 import { codeChain } from "./chain";
 import { FLOWBITE, SHADCN, memoryReader } from "./eval-fixtures";
-import { cachingReader, projectMatch, resolveElement, resolveSession } from "./resolve";
+import { cachingReader, MAX_SNIPPET_CHARS, projectMatch, resolveElement, resolveSession, sourceSnippet } from "./resolve";
 
 /** Elements as the extension recorded them in the evaluation (eval/.runs/sessions), plus a chain. */
 function el(tag: string, text: string, renderedBy: CodeFrame[] | undefined, extra: Partial<ElementInfo> = {}): ElementInfo {
@@ -19,6 +19,7 @@ function el(tag: string, text: string, renderedBy: CodeFrame[] | undefined, extr
 }
 
 const DASHBOARD = "src/routes/utils/dashboard/Dashboard.svelte";
+const SALES_THIS_WEEK_LINE = '<ChartWidget value={12.5} {chartOptions} title="$45,385" subtitle="Sales this week" />';
 const PAGE = "src/routes/(sidebar)/+page.svelte";
 const FLOWBITE_LIB = "node_modules/.pnpm/flowbite-svelte@1.28.1_rollup@4.53.2_svelte@5.43.10_tailwindcss@4.1.17/node_modules/flowbite-svelte/dist";
 
@@ -99,13 +100,13 @@ function session(elements: ElementInfo[]): SessionFile {
 describe("resolveElement (Stage 0 rules on the eval apps)", () => {
   it("finds the Sales Report link where its instance passes the text, not in the shared More", async () => {
     expect(await resolveElement(SALES_REPORT, memoryReader(FLOWBITE), "repo")).toEqual([
-      { kind: "text", file: "src/lib/ChartWidget.svelte", line: 27, via: "repo" },
+      { kind: "text", file: "src/lib/ChartWidget.svelte", line: 27, via: "repo", snippet: '<More title="Sales Report" href="#top" />' },
     ]);
   });
 
   it("finds the Sales this week subtitle in Dashboard.svelte:112, not in ChartWidget", async () => {
     expect(await resolveElement(SALES_THIS_WEEK, memoryReader(FLOWBITE), "dev-server")).toEqual([
-      { kind: "text", file: DASHBOARD, line: 112, via: "dev-server" },
+      { kind: "text", file: DASHBOARD, line: 112, via: "dev-server", snippet: SALES_THIS_WEEK_LINE },
     ]);
   });
 
@@ -114,17 +115,48 @@ describe("resolveElement (Stage 0 rules on the eval apps)", () => {
     const [first] = await resolveElement(SALES_REPORT, reader, "repo");
     const [second] = await resolveElement(SALES_REPORT_2, reader, "repo");
     expect(first.file).toBe("src/lib/ChartWidget.svelte");
-    expect(second).toEqual({ kind: "text", file: "src/lib/CategorySalesReport.svelte", line: 41, via: "repo" });
+    expect(second).toEqual({
+      kind: "text",
+      file: "src/lib/CategorySalesReport.svelte",
+      line: 41,
+      via: "repo",
+      snippet: '<More title="Sales Report" href="#top" />',
+    });
   });
 
   it("says nothing when the literal is written twice (the duplicate Users card)", async () => {
     expect(await resolveElement(USERS, memoryReader(FLOWBITE), "repo")).toEqual([]);
   });
 
+  it("does not mistake a dev server's aliased extension for a second file", async () => {
+    // React-shaped chain (no lines: framework-main.ts keeps no line for React/Vue frames), a
+    // shared StatCard whose distinguishing prop (reportHref) only the parent's JSX literally has.
+    const reportLink = el(
+      "a",
+      "View report",
+      [{ component: "StatCard", file: "src/pages/Dashboard.tsx" }, { component: "Dashboard", file: "src/App.tsx" }],
+      { html: '<a class="stat-link" href="/reports/revenue">View report</a>' },
+    );
+    // What a Vite dev server actually does (reproduced from examples/react-dashboard, 2026-09-27):
+    // App.tsx imports "./pages/Dashboard" with no extension; the resolver's own ".js" guess is
+    // served by Vite as an alias of Dashboard.tsx (only the .tsx file exists on disk), byte for
+    // byte, because Vite falls back through its own extension list when the exact path 404s.
+    const DASHBOARD_SOURCE = '<StatCard title="Revenue" reportHref="/reports/revenue" />';
+    const reader = memoryReader({
+      "src/pages/Dashboard.tsx": DASHBOARD_SOURCE,
+      "src/App.tsx": 'import { Dashboard } from "./pages/Dashboard";',
+      "src/pages/Dashboard.js": DASHBOARD_SOURCE, // the alias; no "src/pages/Dashboard.ts" exists
+    });
+    expect(await resolveElement(reportLink, reader, "dev-server")).toEqual([
+      { kind: "text", file: "src/pages/Dashboard.tsx", line: 1, via: "dev-server", snippet: DASHBOARD_SOURCE },
+    ]);
+  });
+
   it("follows one import into the sidebar data for the Chats badge, via the link's href", async () => {
     const reader = memoryReader(SHADCN);
     expect(await resolveElement(CHATS_BADGE, reader, "github")).toEqual([
-      { kind: "data", file: "src/components/layout/data/sidebar-data.ts", line: 73, via: "github" },
+      // The data line alone ("badge: '3',") says little: the lines around it come with it.
+      { kind: "data", file: "src/components/layout/data/sidebar-data.ts", line: 73, via: "github", snippet: "url: '/chats', badge: '3', icon: MessagesSquare," },
     ]);
     // Only the chain files and what they import one hop away were read: never a project search.
     expect(reader.reads).toContain("src/components/layout/data/sidebar-data.ts");
@@ -145,11 +177,11 @@ describe("resolveElement (Stage 0 rules on the eval apps)", () => {
   it("uses the selected text of a selection, the label, and reads nothing without a chain", async () => {
     const paragraph = el("p", "Sales this week and more", SALES_THIS_WEEK.renderedBy);
     expect(await resolveElement(paragraph, memoryReader(FLOWBITE), "repo", "Sales this week")).toEqual([
-      { kind: "text", file: DASHBOARD, line: 112, via: "repo" },
+      { kind: "text", file: DASHBOARD, line: 112, via: "repo", snippet: SALES_THIS_WEEK_LINE },
     ]);
     const tab = el("button", "", [{ component: "Stats", file: DASHBOARD, line: 113 }], { label: "Top products" });
     expect(await resolveElement(tab, memoryReader(FLOWBITE), "repo")).toEqual([
-      { kind: "text", file: DASHBOARD, line: 78, via: "repo" },
+      { kind: "text", file: DASHBOARD, line: 78, via: "repo", snippet: "tab1Title: 'Top products'," },
     ]);
     const reader = memoryReader(FLOWBITE);
     expect(await resolveElement(el("a", "Sales Report", undefined), reader, "repo")).toEqual([]);
@@ -174,7 +206,9 @@ describe("resolveSession and projectMatch", () => {
     const snapshot = JSON.stringify(input);
     const out = await resolveSession(input, memoryReader(FLOWBITE), "repo");
     expect(JSON.stringify(input)).toBe(snapshot);
-    expect(out.events[0].element.resolved).toEqual([{ kind: "text", file: "src/lib/ChartWidget.svelte", line: 27, via: "repo" }]);
+    expect(out.events[0].element.resolved).toEqual([
+      { kind: "text", file: "src/lib/ChartWidget.svelte", line: 27, via: "repo", snippet: '<More title="Sales Report" href="#top" />' },
+    ]);
     expect(out.events[1].element).not.toHaveProperty("resolved");
     expect(out.events[2]).toBe(input.events[2]);
   });
@@ -205,5 +239,58 @@ describe("resolveSession and projectMatch", () => {
     await projectMatch(input, cached);
     await resolveSession(input, cached, "repo");
     expect(reader.reads.length).toBe(new Set(reader.reads).size);
+  });
+});
+
+describe("snippets: the source lines the resolver already read", () => {
+  it("quotes the line, collapsed; a bare word comes with the lines around it; blank or missing gives nothing", () => {
+    const lines = ["<script>", "", "  <Button	variant=\"primary\">", "    Export", "  </Button>", "", "  <a href={href}>{title}</a>   "];
+    expect(sourceSnippet(lines, 7)).toBe("<a href={href}>{title}</a>");
+    expect(sourceSnippet(lines, 4)).toBe('<Button variant="primary"> Export </Button>');
+    // A neighbour that is blank is left out, not searched past.
+    expect(sourceSnippet(["", "", "{title}", ""], 3)).toBe("{title}");
+    expect(sourceSnippet(lines, 2)).toBeUndefined();
+    expect(sourceSnippet(lines, 99)).toBeUndefined();
+    const long = sourceSnippet(["x".repeat(300)], 1)!;
+    expect(long.length).toBe(MAX_SNIPPET_CHARS);
+    expect(long.endsWith("…")).toBe(true);
+  });
+
+  it("gives each renderedBy frame with a line the source at that line, from the files already read", async () => {
+    const reader = memoryReader(FLOWBITE);
+    const out = await resolveSession(session([SALES_THIS_WEEK]), cachingReader(reader), "repo");
+    expect(out.events[0].element.renderedBy).toEqual([
+      {
+        component: "P",
+        file: "src/lib/ChartWidget.svelte",
+        line: 19,
+        snippet: '<P class="text-base font-light text-gray-500 dark:text-gray-300">{subtitle}</P>',
+      },
+      { component: "ChartWidget", file: DASHBOARD, line: 112, snippet: SALES_THIS_WEEK_LINE },
+      { component: "Dashboard", file: PAGE, line: 14, snippet: "<Dashboard />" },
+    ]);
+    // Nothing beyond the chain's own files was read for them.
+    expect(new Set(reader.reads)).toEqual(new Set(["src/lib/ChartWidget.svelte", DASHBOARD, PAGE]));
+    // The input keeps its frames as recorded.
+    expect(SALES_THIS_WEEK.renderedBy![0]).not.toHaveProperty("snippet");
+  });
+
+  it("keeps no snippet for a sensitive element (D8): its line could hold the text capture redacted", async () => {
+    const field = el("input", "", SALES_THIS_WEEK.renderedBy, { sensitive: true, label: "Top products" });
+    const out = await resolveSession(session([field]), memoryReader(FLOWBITE), "repo");
+    expect(out.events[0].element.resolved).toEqual([{ kind: "text", file: DASHBOARD, line: 78, via: "repo" }]);
+    expect(out.events[0].element.renderedBy).toEqual(SALES_THIS_WEEK.renderedBy);
+  });
+
+  it("gives no snippet to a frame without a line (Vue) or whose file was not read", async () => {
+    const vue = el("button", "Export", [
+      { component: "VaButton", file: "src/pages/admin/dashboard/cards/RevenueReport.vue" },
+      { component: "RevenueReport", file: "src/pages/admin/dashboard/Dashboard.vue", line: 16 },
+    ]);
+    const out = await resolveSession(session([vue]), memoryReader({ "src/pages/admin/dashboard/cards/RevenueReport.vue": "Export" }), "repo");
+    expect(out.events[0].element.renderedBy).toEqual(vue.renderedBy);
+    expect(out.events[0].element.resolved).toEqual([
+      { kind: "text", file: "src/pages/admin/dashboard/cards/RevenueReport.vue", line: 1, via: "repo", snippet: "Export" },
+    ]);
   });
 });

@@ -74,6 +74,12 @@ describe("parseCommandLine", () => {
     expect(() => parseCommandLine(["process", "--format", "fancy"])).toThrow(/Unknown --format "fancy"/);
   });
 
+  it("parses process --layout and rejects an unknown one", () => {
+    expect(parseCommandLine(["process", "--layout", "dom-first"])).toMatchObject({ layout: "dom-first" });
+    expect(parseCommandLine(["process"])).not.toHaveProperty("layout");
+    expect(() => parseCommandLine(["process", "--layout", "sideways"])).toThrow(/Unknown --layout "sideways"/);
+  });
+
   it("parses mcp, with and without --dir", () => {
     expect(parseCommandLine(["mcp"])).toEqual({ command: "mcp" });
     expect(parseCommandLine(["mcp", "--dir", "some/dir"])).toEqual({ command: "mcp", dir: "some/dir" });

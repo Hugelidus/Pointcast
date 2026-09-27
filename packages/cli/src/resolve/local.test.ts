@@ -5,7 +5,7 @@ import { CliError } from "../errors";
 import { readSessionFile } from "../process/session-file";
 import { runProcess } from "../process/run";
 import { describeResolution, resolveWithRepo } from "./local";
-import { projectWith, sessionWithChain, SOURCES, TOOLBAR } from "./test-support";
+import { EXPORT_SNIPPET, projectWith, sessionWithChain, SOURCES, TOOLBAR } from "./test-support";
 
 describe("route 1: resolving against a local project", () => {
   const scratch: string[] = [];
@@ -20,7 +20,7 @@ describe("route 1: resolving against a local project", () => {
       const result = await resolveWithRepo(session, keep(projectWith(SOURCES, prefix)), { explicit: true });
       expect(result.status).toBe("resolved");
       const e2 = result.session.events.find((e) => e.id === "e2")!;
-      expect(e2.element.resolved).toEqual([{ kind: "text", file: TOOLBAR, line: 4, via: "repo" }]);
+      expect(e2.element.resolved).toEqual([{ kind: "text", file: TOOLBAR, line: 4, via: "repo", snippet: EXPORT_SNIPPET }]);
       expect(describeResolution(result, { explicit: true })).toMatch(/^code locations: 1 found in /);
     }
   });

@@ -95,7 +95,7 @@ describe("resolveFromDevServer", () => {
     const { session: resolved, note } = await resolveFromDevServer(session([SALES_REPORT]), server);
 
     expect(resolved.events[0]?.element.resolved).toEqual([
-      { kind: "text", file: "src/lib/ChartWidget.svelte", line: 27, via: "dev-server" },
+      { kind: "text", file: "src/lib/ChartWidget.svelte", line: 27, via: "dev-server", snippet: '<More title="Sales Report" />' },
     ]);
     expect(note).toBe("Code pointer: 1 location found in the source the dev server serves.");
     // SvelteKit's "+page.svelte" goes unescaped: Vite's decodeURI would keep a "%2B".
@@ -117,7 +117,7 @@ describe("resolveFromDevServer", () => {
     const { session: resolved } = await resolveFromDevServer(session([inPackage]), server);
 
     expect(resolved.events[0]?.element.resolved).toEqual([
-      { kind: "text", file: "apps/web/src/lib/ChartWidget.svelte", line: 27, via: "dev-server" },
+      { kind: "text", file: "apps/web/src/lib/ChartWidget.svelte", line: 27, via: "dev-server", snippet: '<More title="Sales Report" />' },
     ]);
     const raw = server.requests.filter((request) => request.endsWith("?raw"));
     // Tried as is, then without "apps/", then without "apps/web/"; never more than two dropped.

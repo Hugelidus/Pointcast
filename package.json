@@ -14,6 +14,8 @@
     "test:watch": "vitest",
     "typecheck": "pnpm -r run typecheck",
     "playground": "http-server playground -a 127.0.0.1 -p 5500 -c-1",
+    "example:react": "pnpm --filter example-react-dashboard dev",
+    "example:vue": "pnpm --filter example-vue-dashboard dev",
     "e2e": "pnpm --filter @pointcast/extension build:e2e && playwright test",
     "pointcast": "pnpm --filter pointcast start"
   },

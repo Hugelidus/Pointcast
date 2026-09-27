@@ -60,7 +60,7 @@ Svelte in development); a broader Phase 2 is in progress.
 | `unlimitedStorage` | The local Whisper model (~291 MB) is cached in the browser's Cache API after first download so it isn't re-downloaded every session. |
 | `activeTab` | Lets the popup read the current tab's URL only when the user opens the popup, so it can offer "Enable on \<host\>" for that specific site. Grants no access to any other tab. |
 | `host_permissions` (localhost/127.0.0.1/*.localhost/*.test) | Capture and the on-page indicator run on local dev hosts by default, with no extra prompt, since that's pointcast's core use case (recording your own app while you develop it). |
-| `optional_host_permissions` (http/https, any host) | Granted per-site, one host at a time, only when the user clicks "Enable on \<host\>" in the popup — for staging servers or preview deployments. Chrome prompts the user before granting; removing it is one click ("Remove \<host\>"). Nothing is requested at install time. |
+| `optional_host_permissions` (`*://*/*`: http/https, any host) | Granted per-site, one host at a time, only when the user clicks "Enable on \<host\>" in the popup — for staging servers or preview deployments. Chrome prompts the user before granting; removing it is one click ("Remove \<host\>"). Nothing is requested at install time. |
 
 ## Privacy practices tab (data usage disclosure)
 

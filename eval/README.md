@@ -96,4 +96,4 @@ Both P runs lost the same change: they recolored `button.primary`, the class the
 
 ## Full run (2026-09-27)
 
-36 runs, $3.42: [docs/eval/results-2026-09-27.md](../docs/eval/results-2026-09-27.md). After a manual audit of every answer, two ground-truth regular expressions were tightened (shadcn's subtitle, flowbite's Sales Report link); the results page says which and why.
+36 runs, $3.42: [docs/eval/results-2026-09-27.md](../docs/eval/results-2026-09-27.md). After a manual audit of every answer, two ground-truth regular expressions were tightened (shadcn's subtitle, flowbite's Sales Report link); the results page says which and why. Its addendum re-runs P-requests on shadcn-admin and flowbite-svelte-admin after fixing two of the failures it found (6 runs, $0.63).

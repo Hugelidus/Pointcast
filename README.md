@@ -58,7 +58,7 @@ pointcast's angle: DOM-level precision **and** narration **and** many elements p
 
 **Option A — load the built extension (available now).**
 
-1. Download `pointcast-extension.zip` from [Releases](../../releases) (or build it yourself, see below) and unzip it.
+1. Download `pointcast-<version>-chrome.zip` (e.g. `pointcast-0.1.0-chrome.zip`) from [Releases](../../releases) (or build it yourself, see below) and unzip it.
 2. In Chrome, open `chrome://extensions`, turn on *Developer mode*, choose *Load unpacked* and pick the unzipped folder.
 
 **Option B — Chrome Web Store listing (coming soon).** Draft listing: [docs/launch/chrome-web-store.md](docs/launch/chrome-web-store.md).
@@ -134,7 +134,7 @@ pnpm playground    # test pages on http://localhost:5500
 
 pnpm dev           # opens Chrome with the extension; reloads it when you edit the code (WXT)
 pnpm build         # production build in packages/extension/.output/chrome-mv3
-pnpm zip           # packaged extension zip for loading or distribution (packages/extension/.output/)
+pnpm zip           # packaged extension for loading or distribution: packages/extension/.output/pointcast-<version>-chrome.zip
 pnpm e2e           # builds the e2e flavor (.output/chrome-mv3-e2e), then runs it in headless Chromium (Playwright)
 ```
 

@@ -12,7 +12,7 @@ Change only the referenced elements, and only as asked. If something is ambiguou
 
 ## Request 2
 
-> Y además esto [a, b, c, d, e, f, g], que es porte solo lo filtrado.
+> Y además esto [a, b, c], que es [d, e] porte [f, g] solo lo filtrado.
 
 - [a] button «Export» on `/index.html`
   - find: `#export-btn` · class `primary` · CSS module `Toolbar_export` (component Toolbar) · source `src/components/Toolbar.tsx:8` (ancestor +1)

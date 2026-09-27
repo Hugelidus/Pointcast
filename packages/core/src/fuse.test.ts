@@ -149,14 +149,54 @@ describe("fuse: unmatched events", () => {
   });
 
   it("an event without a deictic goes to the nearest pause within pauseRadiusMs", () => {
-    // Pause of 400 ms between "tabla" and "de"; the click is 300 ms after it.
+    // Pause of 400 ms between "tabla" and "de": a click 100 ms before it, and one in its first half.
     const words = [
       w(" La", 0, 200),
       w(" tabla", 200, 600),
       w(" de", 1000, 1100),
       w(" pedidos", 1100, 1500),
     ];
-    expect(summary(fuse([ev("e1", 1300)], words).placements)).toEqual(["e1:pause:1"]);
+    expect(summary(fuse([ev("e1", 500)], words).placements)).toEqual(["e1:pause:1"]);
+    expect(summary(fuse([ev("e1", 750)], words).placements)).toEqual(["e1:pause:1"]);
+  });
+
+  it("an event late in a pause, or running into the next word, goes with what is said next", () => {
+    // D4 note 2026-09-27. Pause 600-1000 ms (midpoint 800) between "tabla" and "de".
+    const words = [
+      w(" La", 0, 200),
+      w(" tabla", 200, 600),
+      w(" de", 1000, 1100),
+      w(" pedidos", 1100, 1500),
+    ];
+    // Second half of the pause: after the next word.
+    expect(summary(fuse([ev("e1", 900)], words).placements)).toEqual(["e1:word:2"]);
+    // After the pause: after the word it lands on.
+    expect(summary(fuse([ev("e1", 1300)], words).placements)).toEqual(["e1:word:3"]);
+    // A selection from the first half of the pause into "de".
+    expect(summary(fuse([ev("e1", 700, 1050)], words).placements)).toEqual(["e1:word:2"]);
+    // Exactly at the midpoint, still the pause.
+    expect(summary(fuse([ev("e1", 800)], words).placements)).toEqual(["e1:pause:1"]);
+  });
+
+  it("the eval's shadcn case: a selection at the start of a sentence belongs to that sentence", () => {
+    // Real Whisper times from the shadcn-admin recording (eval 2026-09-27): the user selects
+    // "You made 265 sales this month." as they say "Y el texto de ventas recientes". Anchored to
+    // the pause before "Y", it used to land in the previous sentence ("…fuera. [e5]").
+    const words = [
+      w(" no", 21590, 21790),
+      w(" hace", 21790, 22130),
+      w(" falta,", 22130, 22670),
+      w(" fuera.", 22950, 24910),
+      w(" Y", 25530, 25650),
+      w(" el", 25650, 25910),
+      w(" texto", 25910, 26090),
+      w(" de", 26090, 26290),
+      w(" ventas", 26290, 26670),
+      w(" recientes,", 26670, 27470),
+    ];
+    const { placements } = fuse([ev("e5", 25636, 25677)], words);
+    expect(summary(placements)).toEqual(["e5:word:4"]);
+    expect(words[placements[0].wordIndex].text).toBe(" Y");
   });
 
   it("an event with no pause nearby goes after the nearest word", () => {
@@ -184,9 +224,11 @@ describe("fuse: unmatched events", () => {
     expect(summary(fuse([ev("e1", 2500)], words).placements)).toEqual(["e1:standalone:0"]);
   });
 
-  it("an event inside a short silence is anchored to it as a pause", () => {
+  it("an event inside a short silence is anchored to it as a pause, or to what follows it", () => {
     const words = [w(" Primero", 0, 500), w(" luego", 3000, 3400)];
-    expect(summary(fuse([ev("e1", 2500)], words).placements)).toEqual(["e1:pause:0"]);
+    expect(summary(fuse([ev("e1", 1200)], words).placements)).toEqual(["e1:pause:0"]);
+    // Past the silence's midpoint (1750 ms): with "luego".
+    expect(summary(fuse([ev("e1", 2500)], words).placements)).toEqual(["e1:word:1"]);
   });
 
   it("an event before the first word is standalone at position -1", () => {
@@ -206,9 +248,15 @@ describe("fuse: unmatched events", () => {
       w(" de", 1000, 1100),
       w(" pedidos", 1100, 1500),
     ];
-    expect(summary(fuse([ev("e1", 1200), ev("e2", 1600)], words).placements)).toEqual([
+    // Both in the first half of the pause (600-1000 ms): the burst takes the pause as one.
+    expect(summary(fuse([ev("e1", 620), ev("e2", 780)], words).placements)).toEqual([
       "e1:pause:1",
       "e2:burst:1<e1",
+    ]);
+    // Both after it: the burst goes with the word its span starts on.
+    expect(summary(fuse([ev("e1", 1200), ev("e2", 1600)], words).placements)).toEqual([
+      "e1:word:3",
+      "e2:burst:3<e1",
     ]);
   });
 
@@ -256,8 +304,8 @@ describe("fuse: a burst never spans a URL change", () => {
     ];
     const result = fuse(
       [
-        ev("e1", 1200, 1200, { gesture: "click", url: "http://localhost:5500/a" }),
-        ev("e2", 1600, 1600, { gesture: "click", url: "http://localhost:5500/b" }),
+        ev("e1", 650, 650, { gesture: "click", url: "http://localhost:5500/a" }),
+        ev("e2", 750, 750, { gesture: "click", url: "http://localhost:5500/b" }),
       ],
       withPause,
     );

@@ -208,9 +208,9 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
   });
 
   it("never lets a burst span a URL change: each page gets its own marker after a separator", () => {
-    // The e2e fixture's shape: point at Export on "esto", then a rapid navigation through
-    // three pages, every click within burstGapMs of the previous one.
-    const words = [w(" Y", 0, 300), w(" esto,", 300, 800), w(" que", 1300, 1500), w(" es.", 1500, 1800)];
+    // Point at Export on "esto", then a rapid navigation through three pages in the first half
+    // of the pause after it (800-1700 ms), every click within burstGapMs of the previous one.
+    const words = [w(" Y", 0, 300), w(" esto,", 300, 800), w(" que", 1700, 1900), w(" es.", 1900, 2200)];
     const plain = (id: string, t: number, el: ElementInfo, url: string): CapturedEvent => ({
       ...click(id, t, el, url),
       gesture: "click",
@@ -221,7 +221,7 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
       plain("e3", 1100, element("button", "View orders", "#view"), "http://localhost:5500/other.html"),
       plain("e4", 1200, element("button", "Reports", "#reports"), "http://localhost:5500/spa.html"),
     ];
-    const md = renderClassic(session(events, 2000), transcript(words));
+    const md = renderClassic(session(events, 2500), transcript(words));
     expect(transcriptSection(md)).toBe(
       [
         "— /index.html —",

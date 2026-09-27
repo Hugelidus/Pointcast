@@ -46,7 +46,7 @@ The TypeScript types in [`packages/core/src/schema.ts`](../packages/core/src/sch
 
 Two audiences, see [D3](decisions.md#d3-identifying-elements-grep-keys-first-unique-selector-second):
 
-- For the agent (grep keys): `text`, `label`, `hint`, `path`, `source`.
+- For the agent (grep keys): `text`, `label`, `hint`, `context`, `path`, `source`.
 - For machines: `selector`, `selectorUnique`.
 - `html` is sanitized and structurally trimmed at capture time; the renderer trims further.
 
@@ -55,6 +55,7 @@ Optional fields that later versions of the extension fill (absent in older sessi
 | Field | Meaning |
 |---|---|
 | `styles` | A few computed style values, keyed by CSS property name as `getComputedStyle` reports them: `color`, `background-color`, `font-size`, `font-weight`, `padding`, `margin`, `display`, `width`, `height`. For visual requests ("make this bigger"). |
+| `context` | Since 2026-09-27. Title of the card or section around the element, at most 60 characters: the `aria-label`/`aria-labelledby` of the nearest named container, or the heading (`h1`–`h6`, `role=heading`) that titles the nearest container with one, plus the short line right after it, e.g. `"$45,385 · Sales this week"`. It tells apart two instances of a shared component (two «Sales Report» links in two cards). Only a heading before the element counts, never one in another item of the same list or grid or in a sibling card, and the search stops at `<main>`. Redacted like the other text on enabled sites. The `requests` format shows it next to the element (`a «Sales Report» in «$45,385 · Sales this week»`). |
 | `component` | Dev-mode framework information: `{ framework, name?, file?, line?, column? }`, e.g. `{ "framework": "react", "name": "OrdersTable", "file": "src/OrdersTable.tsx", "line": 12 }`. Only when the page runs a development build that exposes it. |
 
 **Privacy invariant:** nothing in a session may contain a form field value or the text of a sensitive element (D8). Sensitive elements keep `tag`, `selector`, `path` and `label`, with `text: ""`, redacted `html` and `sensitive: true`.

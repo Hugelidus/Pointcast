@@ -80,18 +80,20 @@ describe("runProcess against fixtures/sessions/e2e-es (no model loaded)", () => 
   it("never merges the other pages' events into the index.html marker: each page has its own", async () => {
     const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false, format: "classic" });
 
-    // e7..e10 happen during the pause after "esto," on three other pages. Each page gets a URL
-    // separator and a line of its own after the index.html marker, in time order.
+    // e7..e10 happen on three other pages while the speaker says "que es porte", after the pause
+    // that follows "esto," (D4 note 2026-09-27). Each page gets a URL separator before its own
+    // marker, in time order; two pages on the same word ("porte") give the later one a line.
     const transcript = result.markdown.split("## Transcript\n\n")[1].split("\n\n## Appendix")[0];
     expect(transcript.split("\n\n").slice(2)).toEqual([
       "— /other.html —",
-      "*[00:09 · button «View orders» · Customers.tsx:21 · e7; a «SPA demo» · e8]*",
+      "es *[00:09 · button «View orders» · Customers.tsx:21 · e7; a «SPA demo» · e8]*",
       "— /spa.html —",
-      "*[00:09 · button «Reports» · e9]*",
+      "porte *[00:09 · button «Reports» · e9]*",
       "— /spa.html?view=/reports —",
       "*[00:09 · th «Status» · App.tsx:40 · e10]*",
-      "que es porte solo lo filtrado.",
+      "solo lo filtrado.",
     ]);
+    expect(transcript.split("\n\n")[1]).toMatch(/esto \*\[00:07–00:09 · [^\]]+\]\*, que$/);
   });
 
   it("lists Export with its source in the appendix", async () => {

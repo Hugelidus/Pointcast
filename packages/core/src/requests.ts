@@ -169,7 +169,7 @@ function elementLines(
   const element = event.element;
   const page = codeSpan(urlLabel(event.url));
   const notes = gestureNotes(group.map((item) => item.event), options);
-  const head = `- [${tag}] ${descriptor(element)}${notes} on ${page}`;
+  const head = `- [${tag}] ${descriptor(element)}${within(element)}${notes} on ${page}`;
 
   const details: string[] = [];
   if (describedIn === undefined) details.push(...identification(event));
@@ -198,6 +198,15 @@ function descriptor(element: ElementInfo): string {
   const text = oneLine(elementText(element));
   const tag = escapeMarkdown(element.tag);
   return text === "" ? tag : `${tag} «${escapeMarkdown(truncate(text, DESCRIPTOR_TEXT_BUDGET))}»`;
+}
+
+/**
+ * " in «$45,385 · Sales this week»": the card or section the element is in (ElementInfo.context).
+ * Next to the element, because it is what tells apart two instances of a shared component.
+ */
+function within(element: ElementInfo): string {
+  const context = oneLine(element.context ?? "");
+  return context === "" ? "" : ` in «${escapeMarkdown(truncate(context, DESCRIPTOR_TEXT_BUDGET))}»`;
 }
 
 /**

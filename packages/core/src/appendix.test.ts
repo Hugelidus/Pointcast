@@ -73,6 +73,7 @@ describe("renderAppendix", () => {
         text: "*bold* [x](y) | pipe `code`",
         label: "<script>alert(1)</script>",
         hint: "col | header",
+        context: "Sales *this* week",
         html: "",
       }),
       selection: { text: "line one\nline *two*" },
@@ -82,6 +83,7 @@ describe("renderAppendix", () => {
     expect(joined).toContain("### e1 · button «\\*bold\\* \\[x\\](y) | pipe \\`code\\`»");
     expect(joined).toContain("- label: «\\<script\\>alert(1)\\</script\\>»");
     expect(joined).toContain("- hint: «col | header»");
+    expect(joined).toContain("- context: «Sales \\*this\\* week»");
     expect(joined).toContain("selected «line one line \\*two\\*»");
     // No raw, unescaped HTML tag should appear anywhere in the appendix text (only inside a
     // fenced ```html block, which this element does not have since html is "").

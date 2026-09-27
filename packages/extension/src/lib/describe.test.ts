@@ -16,6 +16,7 @@ describe("describeElement on the playground", () => {
       tag: "button",
       text: "Export",
       selector: "#export-btn",
+      context: "Orders",
       selectorUnique: true,
       path: "main › section#orders › button#export-btn",
       html: '<button type="button" id="export-btn" class="primary Toolbar_export__3xKz1"><svg/> Export</button>',
@@ -67,6 +68,7 @@ describe("describeElement on the playground", () => {
       tag: "input",
       text: "",
       label: "Password",
+      context: "Settings",
       selector: "#password",
       selectorUnique: true,
       path: "main › section«Settings» › form#settings-form › input#password",
@@ -119,6 +121,8 @@ describe("describeElement on the playground", () => {
   it("never puts a data-sensitive ancestor's aria-label into a descendant's path", () => {
     document.body.innerHTML = '<section data-sensitive aria-label="CANARY-7391"><span id="f">x</span></section>';
     expect(describeElement(document.getElementById("f") as Element).path).not.toContain("CANARY-7391");
+    // Nor into its context (the title of the container around it).
+    expect(JSON.stringify(describeElement(document.getElementById("f") as Element))).not.toContain("CANARY-7391");
   });
 
   it("finds the nearest source attribute and its distance", () => {
@@ -130,6 +134,73 @@ describe("describeElement on the playground", () => {
       distance: 2,
     });
     expect(describeElement(q("#orders-title")).source).toBeUndefined();
+  });
+});
+
+describe("context: the title of the card or section around an element", () => {
+  const contextOf = (html: string, css: string, options = {}): string | undefined => {
+    document.body.innerHTML = html;
+    return describeElement(document.querySelector(css) as Element, options).context;
+  };
+
+  it("names the playground's sections, and skips a title that is the element itself", () => {
+    expect(describeElement(q("#export-btn")).context).toBe("Orders"); // aria-labelledby
+    expect(describeElement(q("#orders-table tbody tr:nth-child(2) td:nth-child(3)")).context).toBe("Orders");
+    expect(describeElement(q('section[aria-label="Order notes"] p')).context).toBe("Order notes"); // aria-label
+    expect(describeElement(q("#orders-title")).context).toBeUndefined(); // the heading itself; <main> ends the search
+  });
+
+  it("says a tab panel is a tab, so it does not read as a card of the same name", () => {
+    const tabs = `<main><div role="tablist"><button role="tab" id="t1">Overview</button></div>
+      <div role="tabpanel" aria-labelledby="t1"><div class="card"><div>Recent Sales</div><p id="p">You made 265 sales.</p></div></div></main>`;
+    expect(contextOf(tabs, "#p")).toBe("Overview tab");
+  });
+
+  // The eval's flowbite case: two cards render the same `More` link, «Sales Report».
+  const CARDS = `<main><div class="grid">
+    <div class="card chart-card">
+      <div class="head"><div><h3>$45,385</h3><p id="sub">Sales this week</p></div><span>12.5%</span></div>
+      <div class="chart"><svg><rect/></svg></div>
+      <div class="foot"><button>Last 7 days</button><div class="more"><a id="first" href="#top">Sales Report</a></div></div>
+    </div>
+    <div class="card report-card">
+      <div class="head"><h3>Sales by category</h3><span>Desktop PC</span></div>
+      <div class="foot"><div class="more"><a id="second" href="#top">Sales Report</a></div></div>
+    </div>
+  </div></main>`;
+
+  it("tells apart two instances of a shared component by their card's heading and subtitle", () => {
+    expect(contextOf(CARDS, "#first")).toBe("$45,385 · Sales this week");
+    expect(contextOf(CARDS, "#second")).toBe("Sales by category · Desktop PC");
+    // The subtitle itself: its heading, without repeating the subtitle.
+    expect(contextOf(CARDS, "#sub")).toBe("$45,385");
+  });
+
+  it("never borrows the heading of another card, of a later block or of the page", () => {
+    // Another item of the same grid (same tag and class): its heading is not this card's.
+    const grid = `<main><div class="grid">
+      <div class="card"><h5>New products</h5><span>2,340</span></div>
+      <div class="card"><h5>Users</h5><span>4,420</span></div>
+      <div class="card"><span id="x">4,420</span></div>
+    </div></main>`;
+    expect(contextOf(grid, "#x")).toBeUndefined();
+    // A big block (a whole card with a chart) holding a heading, next to the element's block.
+    const bars = Array.from({ length: 30 }, () => "<rect/>").join("");
+    expect(contextOf(`<main><div><div class="a"><h3>Revenue</h3><svg>${bars}</svg></div><div class="b"><button id="y">Go</button></div></div></main>`, "#y")).toBeUndefined();
+    // A heading after the element titles what follows it (here, the page's main content).
+    expect(contextOf(`<div id="root"><aside><a id="l" href="/chats">Chats</a></aside><main><h1>Dashboard</h1></main></div>`, "#l")).toBeUndefined();
+    // Nothing above <main>: the page title is not a card.
+    expect(contextOf(`<main><h1>Dashboard</h1><div><button id="z">Download</button></div></main>`, "#z")).toBeUndefined();
+  });
+
+  it("is at most 60 characters, redacted on enabled sites and blank for sensitive text", () => {
+    const long = "A very long card title that goes on and on well past sixty characters";
+    const context = contextOf(`<section aria-label="${long}"><button id="b">Go</button></section>`, "#b");
+    expect(context?.length).toBeLessThanOrEqual(60);
+    expect(context?.endsWith("…")).toBe(true);
+    const personal = `<article><h3>Invoices of bob@example.com</h3><button id="b">Pay</button></article>`;
+    expect(contextOf(personal, "#b", { redactPersonalData: true })).toBe("Invoices of [redacted]");
+    expect(contextOf(`<div><h3 data-sensitive>CANARY-7391</h3><button id="b">Go</button></div>`, "#b")).toBeUndefined();
   });
 });
 

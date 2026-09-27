@@ -32,6 +32,18 @@ function textOf(el: Element, options: DescribeOptions): string {
   return isSensitive(el, options) ? "" : visibleText(el, options, MAX_TEXT);
 }
 
+/** Text of the elements `el`'s aria-labelledby points at ("" when none). */
+function labelledByText(el: Element, options: DescribeOptions): string {
+  const ids = el.getAttribute("aria-labelledby")?.split(/\s+/).filter(Boolean) ?? [];
+  // ids are scoped to the element's tree: the shadow root when it sits inside one.
+  const root = el.getRootNode() as Document | ShadowRoot;
+  const scope = typeof root.getElementById === "function" ? root : el.ownerDocument;
+  return ids
+    .map((id) => scope.getElementById(id))
+    .map((ref) => (ref === null ? "" : textOf(ref, options)))
+    .join(" ");
+}
+
 /**
  * Accessible-name sources in the order a screen reader would use them (roughly).
  *
@@ -46,16 +58,7 @@ function labelOf(el: Element, options: DescribeOptions): string | undefined {
   const sensitive = isSensitive(el, options);
   const candidates: (() => string | null | undefined)[] = [
     () => (sensitive ? undefined : el.getAttribute("aria-label")),
-    () => {
-      const ids = el.getAttribute("aria-labelledby")?.split(/\s+/) ?? [];
-      // ids are scoped to the element's tree: the shadow root when it sits inside one.
-      const root = el.getRootNode() as Document | ShadowRoot;
-      const scope = typeof root.getElementById === "function" ? root : el.ownerDocument;
-      return ids
-        .map((id) => scope.getElementById(id))
-        .map((ref) => (ref === null ? "" : textOf(ref, options)))
-        .join(" ");
-    },
+    () => labelledByText(el, options),
     () => {
       // `labels` exists on labelable elements only (input, select, textarea, button, …).
       const labels = (el as Partial<HTMLInputElement>).labels;
@@ -120,6 +123,90 @@ function formHint(button: Element, options: DescribeOptions): string | undefined
 function hintOf(el: Element, options: DescribeOptions): string | undefined {
   if (el.localName === "td" || el.localName === "th") return columnHeader(el as HTMLTableCellElement, options);
   if (isSubmitButton(el)) return formHint(el, options);
+  return undefined;
+}
+
+// -------------------------------------------------------------------------------- context
+
+const MAX_CONTEXT = 60;
+/** A subtitle longer than this is content, not part of the title. */
+const MAX_SUBTITLE = 40;
+const HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
+/** How many ancestors up to look for the card or section around an element. */
+const MAX_CONTEXT_LEVELS = 8;
+/** Above these the heading belongs to the page, not to a card (and the URL already says the page). */
+const CONTEXT_STOP_TAGS = new Set(["main", "body", "html"]);
+/** A block holding a heading with more elements than this is a card of its own, not a title. */
+const MAX_TITLE_BLOCK_ELEMENTS = 25;
+/** Node.DOCUMENT_POSITION_FOLLOWING, without relying on the realm's global Node (jsdom tests). */
+const FOLLOWING = 4;
+
+/** aria-label or aria-labelledby of a named container (a section, a nav, a dialog…). */
+function regionName(el: Element, options: DescribeOptions): string | undefined {
+  // PRIVACY (D8): same rule as pathSegment, a sensitive element's aria-label may hold a value.
+  if (isSensitive(el, options)) return undefined;
+  const name = collapseWhitespace(el.getAttribute("aria-label") ?? "") || collapseWhitespace(labelledByText(el, options));
+  if (name === "") return undefined;
+  // A tab panel is named by its tab: "Overview tab", so it does not read as a card called
+  // "Overview" (shadcn-admin's dashboard has both).
+  return el.getAttribute("role") === "tabpanel" ? `${name} tab` : name;
+}
+
+/** The child of `container` that holds `node`. */
+function blockOf(node: Element, container: Element): Element {
+  let block = node;
+  while (block.parentElement !== null && block.parentElement !== container) block = block.parentElement;
+  return block;
+}
+
+/** "$45,385 · Sales this week": a heading and the short line right after it, unless that is `el`'s. */
+function titleWithSubtitle(heading: Element, el: Element, options: DescribeOptions): string {
+  const title = textOf(heading, options);
+  const next = heading.nextElementSibling;
+  if (next === null || next.contains(el)) return title;
+  const subtitle = textOf(next, options);
+  return subtitle !== "" && subtitle.length <= MAX_SUBTITLE ? `${title} · ${subtitle}` : title;
+}
+
+/**
+ * The first heading of `container` before `child` (the block holding the element) that titles
+ * the container. Skipped: a heading in another item of the same list or grid (a sibling block
+ * with `child`'s tag and class), and one in a big sibling block (another card). A title comes
+ * before what it titles, so headings after the element are never used.
+ */
+function headingOf(container: Element, child: Element, el: Element, options: DescribeOptions): string | undefined {
+  for (const heading of Array.from(container.querySelectorAll(HEADINGS))) {
+    if ((heading.compareDocumentPosition(child) & FOLLOWING) === 0) continue;
+    const block = blockOf(heading, container);
+    const repeated = block.localName === child.localName && block.getAttribute("class") === child.getAttribute("class");
+    if (repeated || block.getElementsByTagName("*").length > MAX_TITLE_BLOCK_ELEMENTS) continue;
+    const title = titleWithSubtitle(heading, el, options);
+    if (title !== "") return title;
+  }
+  return undefined;
+}
+
+/**
+ * The title of the card or section around `el` (ElementInfo.context): the name of the nearest
+ * named container, or the heading that titles the nearest container that has one. It tells
+ * apart two instances of a shared component, e.g. two «Sales Report» links rendered by the same
+ * `More` component in two cards, which the text, path and component cannot (eval 2026-09-27).
+ * A title that only repeats the element's own text (the element is the heading) is passed over.
+ */
+function contextOf(el: Element, options: DescribeOptions): string | undefined {
+  const own = textOf(el, options);
+  let child = el;
+  for (let level = 0; level < MAX_CONTEXT_LEVELS; level++) {
+    const container = composedParent(child);
+    if (container === null || CONTEXT_STOP_TAGS.has(container.localName) || container.getAttribute("role") === "main") {
+      return undefined;
+    }
+    // Across a shadow boundary the host's headings are in another tree: only its name counts.
+    const title =
+      regionName(container, options) ?? (child.parentElement === container ? headingOf(container, child, el, options) : undefined);
+    if (title !== undefined && title !== own) return truncate(title, MAX_CONTEXT);
+    child = container;
+  }
   return undefined;
 }
 
@@ -218,6 +305,7 @@ function redactPersonal(info: ElementInfo): ElementInfo {
     text: redactPersonalText(info.text),
     ...(info.label !== undefined ? { label: redactPersonalText(info.label) } : {}),
     ...(info.hint !== undefined ? { hint: redactPersonalText(info.hint) } : {}),
+    ...(info.context !== undefined ? { context: redactPersonalText(info.context) } : {}),
     selector,
     selectorUnique: info.selectorUnique && selector === info.selector,
     path: redactPersonalText(info.path),
@@ -227,8 +315,8 @@ function redactPersonal(info: ElementInfo): ElementInfo {
 
 /**
  * Everything the session keeps about one element: grep keys for the agent (text, label, hint,
- * path, source, component) and a selector for machines (D3). Already sanitized (D8): sensitive
- * elements keep tag, selector, path and label, with empty text and redacted html.
+ * context, path, source, component) and a selector for machines (D3). Already sanitized (D8):
+ * sensitive elements keep tag, selector, path and label, with empty text and redacted html.
  */
 export function describeElement(el: Element, options: Partial<DescribeOptions> = {}): ElementInfo {
   const settings: DescribeOptions = { ...DEFAULT_DESCRIBE_OPTIONS, ...options };
@@ -236,6 +324,7 @@ export function describeElement(el: Element, options: Partial<DescribeOptions> =
   const text = sensitive ? "" : visibleText(el, settings, MAX_TEXT);
   const label = labelOf(el, settings);
   const hint = hintOf(el, settings);
+  const context = contextOf(el, settings);
   const { selector, unique } = buildComposedSelector(el, {
     sourceAttributes: settings.sourceAttributes,
     sensitiveAttribute: settings.sensitiveAttribute,
@@ -250,6 +339,7 @@ export function describeElement(el: Element, options: Partial<DescribeOptions> =
     // A label equal to the text would only repeat it in the Markdown.
     ...(label !== undefined && label !== text ? { label } : {}),
     ...(hint !== undefined ? { hint } : {}),
+    ...(context !== undefined ? { context } : {}),
     selector,
     selectorUnique: unique,
     path: readablePath(el, settings),

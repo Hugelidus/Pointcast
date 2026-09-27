@@ -171,6 +171,35 @@ Pages by full URL: \`http://localhost:5173/orders\` · \`http://localhost:5173/s
     expect(md).toContain("- [b] a «Customers» (plain click) on `/settings`\n  - find: href `/customers`\n");
   });
 
+  it("names the card around each element, which tells apart two instances of one component", () => {
+    // The eval's flowbite case: two cards render the same shared link.
+    const component = { framework: "svelte", name: "More", file: "src/lib/More.svelte" };
+    const more = (context: string) => el("a", "Sales Report", { context, selector: `a[data-card="${context}"]`, path: "main › a", component });
+    const words = [w(" Este", 0, 300), w(" enlace", 300, 700), w(" y", 700, 900), w(" este.", 900, 1300)];
+    const md = requests(
+      session([point("e1", 100, more("$45,385 · Sales this week")), point("e2", 1000, more("Sales by category · Desktop PC"))]),
+      transcript(words),
+    );
+    expect(md).toContain("- [a] a «Sales Report» in «$45,385 · Sales this week» on `/settings`\n");
+    expect(md).toContain("- [b] a «Sales Report» in «Sales by category · Desktop PC» on `/settings`\n");
+  });
+
+  it("puts a selection made as a sentence starts in that sentence's request (eval, shadcn-admin)", () => {
+    // Whisper's times from the eval recording; the selection starts 106 ms into "Y".
+    const words = [
+      w(" este", 21130, 21350), w(" número", 21350, 21590), w(" no", 21590, 21790), w(" hace", 21790, 22130),
+      w(" falta,", 22130, 22670), w(" fuera.", 22950, 24910), w(" Y", 25530, 25650), w(" el", 25650, 25910),
+      w(" texto", 25910, 26090), w(" de", 26090, 26290), w(" ventas", 26290, 26670), w(" recientes.", 26670, 27470),
+    ];
+    const subtitle = el("div", "You made 265 sales this month.");
+    const md = requests(
+      session([{ ...point("e1", 25636, subtitle), gesture: "select", tEnd: 25677, selection: { text: subtitle.text } }]),
+      transcript(words),
+    );
+    expect(md).toContain("> este número no hace falta, fuera.\n");
+    expect(md).toContain("> Y [a] el texto de ventas recientes.\n\n- [a] div «You made 265 sales this month.» (selected)");
+  });
+
   it("has no timestamps, ids or engine data", () => {
     const md = requests(E2E_SESSION, E2E_WORDS);
     expect(md).not.toMatch(/\d\d:\d\d|\be\d+\b|whisper|2026-09/i);

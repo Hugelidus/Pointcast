@@ -56,6 +56,7 @@ export function renderAppendix(
     lines.push(`- url: ${codeSpan(first.url)}`);
     if (element.label) lines.push(`- label: «${inlineText(element.label)}»`);
     if (element.hint) lines.push(`- hint: «${inlineText(element.hint)}»`);
+    if (element.context) lines.push(`- context: «${inlineText(element.context)}»`);
     // Third person, past tense, about pointcast's own capture behaviour (D8) — never phrased
     // as an instruction, so a reader cannot mistake it for a request to mask this field.
     if (element.sensitive) {

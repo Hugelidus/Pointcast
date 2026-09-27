@@ -56,6 +56,9 @@ function assertElement(value: unknown, at: string): asserts value is ElementInfo
   const el = object(value, at);
   for (const key of ["tag", "text", "selector", "path", "html"]) string(el[key], `${at}.${key}`);
   if (typeof el["selectorUnique"] !== "boolean") throw new Error(`${at}.selectorUnique: expected a boolean`);
+  if (el["context"] !== undefined && string(el["context"], `${at}.context`).length > 60) {
+    throw new Error(`${at}.context: longer than 60 characters`);
+  }
 }
 
 function object(value: unknown, at: string): Record<string, unknown> {

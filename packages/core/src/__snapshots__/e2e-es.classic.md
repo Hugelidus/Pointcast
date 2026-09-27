@@ -8,21 +8,21 @@ Pointing gestures appear inline as *[time · element · source · id]*; the Appe
 
 — /index.html —
 
-Esto *[00:01 · th «Quantity» · e1]* me gustaría que estuviera filtrado por cantidad. Y además esto *[00:07–00:09 · button «Export» · Toolbar.tsx:8 · e2; button «Delete» · e3 ×2; a «Customers» · e5 ×2]*,
+Esto *[00:01 · th «Quantity» · e1]* me gustaría que estuviera filtrado por cantidad. Y además esto *[00:07–00:09 · button «Export» · Toolbar.tsx:8 · e2; button «Delete» · e3 ×2; a «Customers» · e5 ×2]*, que
 
 — /other.html —
 
-*[00:09 · button «View orders» · Customers.tsx:21 · e7; a «SPA demo» · e8]*
+es *[00:09 · button «View orders» · Customers.tsx:21 · e7; a «SPA demo» · e8]*
 
 — /spa.html —
 
-*[00:09 · button «Reports» · e9]*
+porte *[00:09 · button «Reports» · e9]*
 
 — /spa.html?view=/reports —
 
 *[00:09 · th «Status» · App.tsx:40 · e10]*
 
-que es porte solo lo filtrado.
+solo lo filtrado.
 
 ## Appendix
 
@@ -75,7 +75,7 @@ que es porte solo lo filtrado.
 
 ### e7 · button «View orders»
 
-- e7: click at 00:09, pause after «esto»
+- e7: click at 00:09, after «es»
 - path: `main › section#customers › article[1] › button`
 - selector: `article:nth-of-type(1) > button` (unique)
 - source: `src/pages/Customers.tsx:21` (ancestor +2)
@@ -98,7 +98,7 @@ que es porte solo lo filtrado.
 
 ### e9 · button «Reports»
 
-- e9: click at 00:09, pause after «esto»
+- e9: click at 00:09, after «porte»
 - path: `main › nav«SPA views» › button[2]`
 - selector: `button:nth-of-type(2)` (unique)
 - url: `http://127.0.0.1:5511/spa.html`
@@ -109,7 +109,7 @@ que es porte solo lo filtrado.
 
 ### e10 · th «Status»
 
-- e10: point at 00:09, pause after «esto»
+- e10: point at 00:09, after «porte»
 - path: `main › div#view › section«Reports» › table › thead › tr › th[3]`
 - selector: `th:nth-of-type(3)` (unique)
 - source: `src/App.tsx:40` (ancestor +5)

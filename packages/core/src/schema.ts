@@ -47,6 +47,15 @@ export interface ElementInfo {
   label?: string;
   /** Extra context that pays off: the column header for a table cell, the form for a submit button. */
   hint?: string;
+  /**
+   * Title of the card or section around the element, at most 60 characters: the aria-label or
+   * aria-labelledby of the nearest named container, or the heading (h1–h6, role=heading) that
+   * titles the nearest container with one, plus a short subtitle right after it, e.g.
+   * "$45,385 · Sales this week". Tells apart two instances of a shared component (two «Sales
+   * Report» links in two cards). Absent when nothing titles the element below <main>, and in
+   * sessions recorded before 2026-09-27.
+   */
+  context?: string;
   /** CSS selector, unique in the document at capture time when selectorUnique is true. */
   selector: string;
   selectorUnique: boolean;

@@ -76,8 +76,20 @@ describe("anchorToSpeech", () => {
     const words = [w("a", 0, 100), w("b", 500, 600), w("c", 1000, 1100)];
     // Pause1: 100-500 (400ms wide); pause2: 600-1000 (400ms wide). Event at 550 is 50ms from
     // the end of pause1 (450..500) and 50ms from the start of pause2 (600..650): a true tie.
+    // The earlier pause wins; the event is past its midpoint, so it goes with "b", on which it
+    // lands (D4 note 2026-09-27). Either pause would have put the marker right after "b".
     const result = anchorToSpeech(550, 550, words, OPTS);
-    expect(result).toEqual({ kind: "pause", wordIndex: 0 });
+    expect(result).toEqual({ kind: "word", wordIndex: 1 });
+  });
+
+  it("splits a pause at its midpoint: the first half goes with the words before, the rest with the words after", () => {
+    const words = [w("a", 0, 100), w("b", 500, 600)]; // pause 100-500, midpoint 300
+    expect(anchorToSpeech(300, 300, words, OPTS)).toEqual({ kind: "pause", wordIndex: 0 });
+    expect(anchorToSpeech(301, 301, words, OPTS)).toEqual({ kind: "word", wordIndex: 1 });
+    // Starts in the first half but runs into "b": it goes with "b".
+    expect(anchorToSpeech(150, 520, words, OPTS)).toEqual({ kind: "word", wordIndex: 1 });
+    // Starts before the pause and runs into "b": it began with "a", so it stays with the pause.
+    expect(anchorToSpeech(50, 520, words, OPTS)).toEqual({ kind: "pause", wordIndex: 0 });
   });
 
   it("picks the earlier word on a tie between two equidistant words", () => {

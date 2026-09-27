@@ -33,6 +33,10 @@ export interface SpeechAnchor {
  *    A pause is a gap of at least pauseMinGapMs between consecutive words; the distance is
  *    the interval gap between the event and the pause (0 when the event is inside it).
  *    Pauses are where people point while thinking, and a marker there does not split a phrase.
+ *    But an event that starts after the pause's midpoint, or starts in the pause and runs into
+ *    the next word, belongs to what comes next: people point as they start saying what they
+ *    point at. It goes after the nearest word from the pause on (kind "word"), so it lands in
+ *    the following sentence (D4 note 2026-09-27).
  * 4. Otherwise the nearest word by interval gap → inline after it.
  * Ties in 3 and 4 go to the earlier pause/word, for determinism.
  */
@@ -68,16 +72,26 @@ export function anchorToSpeech(
       bestPauseGap = gap;
     }
   }
-  if (bestPause >= 0) return { kind: "pause", wordIndex: bestPause };
+  if (bestPause >= 0) {
+    const pauseStart = words[bestPause].end;
+    const pauseEnd = words[bestPause + 1].start;
+    const following = start > (pauseStart + pauseEnd) / 2 || (start >= pauseStart && end > pauseEnd);
+    if (!following) return { kind: "pause", wordIndex: bestPause };
+    return { kind: "word", wordIndex: nearestWord(start, end, words, bestPause + 1) };
+  }
+  return { kind: "word", wordIndex: nearestWord(start, end, words, 0) };
+}
 
-  let bestWord = 0;
+/** Index of the word from `from` on closest to [start, end] (interval gap; ties to the earlier). */
+function nearestWord(start: number, end: number, words: readonly Word[], from: number): number {
+  let bestWord = from;
   let bestWordGap = Infinity;
-  for (let k = 0; k <= last; k++) {
+  for (let k = from; k < words.length; k++) {
     const gap = intervalGap(start, end, words[k].start, words[k].end);
     if (gap < bestWordGap) {
       bestWord = k;
       bestWordGap = gap;
     }
   }
-  return { kind: "word", wordIndex: bestWord };
+  return bestWord;
 }

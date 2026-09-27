@@ -97,9 +97,10 @@ test("Stop turns the narration into Markdown on the clipboard, and shows the pro
   expect(saved.words.language).toBe("es");
   expect(saved.words.engine).toBe("local:Xenova/whisper-base");
   expect(saved.words.words.filter((w) => /^\s*esto\b/i.test(w.text))).toHaveLength(2);
-  // Each gesture sits next to its "esto" in the spec (the default "requests" format).
-  expect(saved.markdown).toMatch(/> Esto,? \[a\][^\n]*\n\n- \[a\] th «Quantity» \(selected\)/);
-  expect(saved.markdown).toMatch(/> [^\n]*esto,? \[a\][^\n]*\n\n- \[a\] button «Export»[^\n]*\n {2}- find: [^\n]*Toolbar\.tsx:8/);
+  // Each gesture sits next to its "esto" in the spec (the default "requests" format), with the
+  // section it is in (ElementInfo.context).
+  expect(saved.markdown).toMatch(/> Esto,? \[a\][^\n]*\n\n- \[a\] th «Quantity» in «Orders» \(selected\)/);
+  expect(saved.markdown).toMatch(/> [^\n]*esto,? \[a\][^\n]*\n\n- \[a\] button «Export» in «Orders»[^\n]*\n {2}- find: [^\n]*Toolbar\.tsx:8/);
 
   const records = await readE2eRecords(popup);
   expect(records.filter((r) => r.kind === "clipboard")).toEqual([{ kind: "clipboard", text: saved.markdown }]);

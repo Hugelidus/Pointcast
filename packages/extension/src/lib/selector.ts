@@ -1,4 +1,5 @@
 import { DEFAULT_SENSITIVE_ATTRIBUTE, DEFAULT_SOURCE_ATTRIBUTES } from "@pointcast/core";
+import { isShadowRoot } from "./dom";
 import { cssModulePrefix, isGeneratedId, isSemanticClass } from "./noise";
 import { isSensitive, type SensitivityOptions } from "./sensitive";
 import { redactUrl } from "./url";
@@ -132,7 +133,9 @@ function nthOfType(el: Element): string {
  */
 export function buildSelector(el: Element, options: Partial<SelectorOptions> = {}): SelectorResult {
   const settings = { ...DEFAULT_SELECTOR_OPTIONS, ...options };
-  const root = el.ownerDocument;
+  // Inside a shadow tree the selector is relative to its shadow root: the walk below stops there
+  // (parentElement is null) and document.querySelectorAll cannot see inside it anyway.
+  const root = el.getRootNode() as unknown as ParentNode;
   const parts: string[] = [];
 
   for (let current: Element | null = el; current !== null && parts.length < settings.maxDepth; current = current.parentElement) {
@@ -149,4 +152,18 @@ export function buildSelector(el: Element, options: Partial<SelectorOptions> = {
 
   const selector = parts.join(" > ");
   return { selector, unique: matchesOnly(root, selector, el) };
+}
+
+/**
+ * Selector for an element that may sit inside open shadow roots: the host's selector, then
+ * " >>> ", then the selector inside that shadow root (the piercing notation Playwright and
+ * WebdriverIO use). Best-effort: such a string is not valid for document.querySelector, so it is
+ * never reported as unique.
+ */
+export function buildComposedSelector(el: Element, options: Partial<SelectorOptions> = {}): SelectorResult {
+  const inner = buildSelector(el, options);
+  const root = el.getRootNode();
+  if (!isShadowRoot(root)) return inner;
+  const host = buildComposedSelector(root.host, options);
+  return { selector: `${host.selector} >>> ${inner.selector}`, unique: false };
 }

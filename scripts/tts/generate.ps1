@@ -26,11 +26,17 @@
 
 [CmdletBinding()]
 param(
-  [string]$OutDir = ""
+  [string]$OutDir = "",
+  # A narration file (eval/scenarios/<app>/scenario.json): synthesize only that narration,
+  # as <OutDir>/narration.wav + narration.words.json (OutDir defaults to the file's folder).
+  [string]$ScriptJson = ""
 )
 
 Add-Type -AssemblyName System.Speech
 
+if ([string]::IsNullOrEmpty($OutDir) -and -not [string]::IsNullOrEmpty($ScriptJson)) {
+  $OutDir = Split-Path -Parent (Resolve-Path $ScriptJson).Path
+}
 if ([string]::IsNullOrEmpty($OutDir)) {
   $scriptDir = $PSScriptRoot
   if ([string]::IsNullOrEmpty($scriptDir)) { $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
@@ -165,6 +171,22 @@ function New-VoiceFixture {
   # WAV header is 44 bytes for canonical PCM; data rate is 16000 Hz * 2 bytes/sample * 1 channel.
   $durationSec = [Math]::Round(($bytes - 44) / (16000.0 * 2.0), 2)
   Write-Host "[$Name] wrote $wavPath ($durationSec s, $($bytes) bytes) and $jsonPath ($($words.Count) words)"
+}
+
+# --- a narration from a JSON file (the evaluation's scenarios) ----------------------------
+# Same generator, so eval narrations get the same exact word timings as the fixtures. The JSON
+# holds { voice, language, rate, narration: [ "text", { "breakMs": 800 }, ... ] }.
+if (-not [string]::IsNullOrEmpty($ScriptJson)) {
+  $spec = Get-Content -Raw -Encoding UTF8 $ScriptJson | ConvertFrom-Json
+  # ConvertFrom-Json yields PSCustomObjects; New-VoiceFixture expects @{ BreakMs } hashtables for pauses.
+  $parts = @()
+  foreach ($p in $spec.narration) {
+    if ($p -is [string]) { $parts += $p } else { $parts += @{ BreakMs = [int]$p.breakMs } }
+  }
+  $rate = 0
+  if ($null -ne $spec.rate) { $rate = [int]$spec.rate }
+  New-VoiceFixture -Name "narration" -VoiceName $spec.voice -Language $spec.language -RateOffset $rate -ScriptParts $parts
+  return
 }
 
 # --- es-short: the README fusion example, two "esto" ------------------------------------

@@ -1,3 +1,4 @@
+import { composedParent, isShadowRoot } from "./dom";
 import { isSensitive, isSensitiveSelf, type SensitivityOptions } from "./sensitive";
 import { INLINE_TAGS, collapseWhitespace, isTextOpaque, truncate } from "./text";
 
@@ -16,15 +17,23 @@ export interface RangeReading {
   sensitive: boolean;
 }
 
-/** The element a range boundary points into (text nodes resolve to their parent). */
+/**
+ * The element a range boundary points into (text nodes resolve to their parent, and a text node
+ * directly under a shadow root to its host).
+ */
 export function boundaryElement(node: Node): Element | null {
-  return node.nodeType === ELEMENT_NODE ? (node as Element) : node.parentElement;
+  if (node.nodeType === ELEMENT_NODE) return node as Element;
+  return isShadowRoot(node) ? node.host : composedParent(node);
 }
 
 function touchesSensitive(range: Range, container: Element, options: SensitivityOptions): boolean {
   if (isSensitive(container, options)) return true;
+  // A range spanning a whole shadow root has the root, not its host, as common ancestor, and
+  // the host's querySelectorAll does not see inside it.
+  const common = range.commonAncestorContainer;
+  const scope: ParentNode = isShadowRoot(common) ? common : container;
   // Only these can be sensitive by themselves (isSensitiveSelf); avoids scanning every element.
-  const candidates = container.querySelectorAll(`input, [autocomplete], [${CSS.escape(options.sensitiveAttribute)}]`);
+  const candidates = scope.querySelectorAll(`input, [autocomplete], [${CSS.escape(options.sensitiveAttribute)}]`);
   return Array.from(candidates).some(
     (el) => range.intersectsNode(el) && isSensitiveSelf(el, options),
   );
@@ -32,7 +41,7 @@ function touchesSensitive(range: Range, container: Element, options: Sensitivity
 
 /** A text node counts only when no ancestor hides it or makes it a form value / secret. */
 function isReadableText(node: Text, options: SensitivityOptions): boolean {
-  for (let el = node.parentElement; el !== null; el = el.parentElement) {
+  for (let el = composedParent(node); el !== null; el = composedParent(el)) {
     if (isTextOpaque(el, options)) return false;
   }
   return true;

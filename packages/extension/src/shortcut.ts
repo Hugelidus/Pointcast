@@ -1,7 +1,7 @@
 /**
- * The keyboard shortcut that starts and stops recording without opening the popup. Shared by
- * the manifest (wxt.config.ts), the service worker (which handles it) and the popup (which shows
- * it), so it imports nothing from the extension APIs.
+ * The keyboard shortcuts: Record/Stop and Undo, without opening the popup. Shared by
+ * the manifest (wxt.config.ts), the service worker (which handles them) and the popup (which shows
+ * them), so it imports nothing from the extension APIs.
  */
 
 /** Name of the manifest command; chrome://extensions/shortcuts lists it by its description. */
@@ -22,3 +22,15 @@ export const TOGGLE_RECORDING_COMMAND = "toggle-recording";
  * chrome://extensions/shortcuts. So the popup shows the binding Chrome reports, never this constant.
  */
 export const SUGGESTED_TOGGLE_SHORTCUT = "Alt+Shift+S";
+
+/** Name of the manifest command that removes the last captured gesture while recording. */
+export const UNDO_EVENT_COMMAND = "undo-last-event";
+
+/**
+ * Alt+Shift+U, "U" for Undo. Alt+Shift+Z was the first choice, but Chrome 153 on Windows refused
+ * it (as it refused Alt+Shift+B and W), while it assigned Alt+Shift+U, D, Q, Delete and Comma
+ * next to Alt+Shift+S (checked 2026-09-27 the same way as above, with a manifest-only extension
+ * in Playwright's headless Chromium). Like the other one, only a suggestion: the popup's Undo
+ * button works whatever the binding.
+ */
+export const SUGGESTED_UNDO_SHORTCUT = "Alt+Shift+U";

@@ -107,8 +107,11 @@ export interface TabCaptureView {
   tone: "ok" | "warning" | "error" | "muted";
 }
 
-/** `capture` is undefined until the service worker has checked the tab. */
-export function tabCaptureView(capture: TabCapture | undefined, state: RecorderState): TabCaptureView {
+/**
+ * `capture` is undefined until the service worker has checked the tab. `offHost` is the host of
+ * a site the user could enable but has not ("example.com"), for a shorter, more useful line.
+ */
+export function tabCaptureView(capture: TabCapture | undefined, state: RecorderState, offHost?: string): TabCaptureView {
   if (!capture) return { text: "Checking this tab…", tone: "muted" };
   const missed: TabCaptureView["tone"] = state.status === "recording" || state.status === "starting" ? "error" : "warning";
   switch (capture.status) {
@@ -117,6 +120,7 @@ export function tabCaptureView(capture: TabCapture | undefined, state: RecorderS
         ? { text: "Capturing this tab.", tone: "ok" }
         : { text: "This tab will be captured when you record.", tone: "ok" };
     case "not-local":
+      if (offHost !== undefined) return { text: `This tab is not captured: pointcast is off on ${offHost}.`, tone: missed };
       return {
         text: `This tab is not captured: pointcast only runs on local dev hosts (${LOCAL_HOSTS.join(", ")}), not on file:// pages or remote sites.`,
         tone: missed,
@@ -127,4 +131,40 @@ export function tabCaptureView(capture: TabCapture | undefined, state: RecorderS
         tone: missed,
       };
   }
+}
+
+/** A remote site in the active tab: its host, and whether the user enabled pointcast on it. */
+export interface SiteStatus {
+  host: string;
+  enabled: boolean;
+}
+
+export interface SiteView {
+  button: string;
+  /** What enabling means, or that it is on; always says personal data is redacted there (D8). */
+  note: string;
+}
+
+const REDACTION_NOTE = "Personal data in the page (emails, phone numbers…) is redacted on sites that are not local.";
+
+/** The "Enable pointcast on this site" section; null (hidden) for local dev hosts and non-web pages. */
+export function siteView(site: SiteStatus | undefined): SiteView | null {
+  if (!site) return null;
+  return site.enabled
+    ? { button: `Remove ${site.host}`, note: `Enabled on ${site.host}. ${REDACTION_NOTE}` }
+    : {
+        button: `Enable on ${site.host}`,
+        note: `Chrome will ask to let pointcast read ${site.host} only. ${REDACTION_NOTE}`,
+      };
+}
+
+/** Undo is offered while recording, and can be pressed once something was captured. */
+export function undoView(state: RecorderState, eventCount: number): { visible: boolean; enabled: boolean } {
+  const visible = state.status === "recording";
+  return { visible, enabled: visible && eventCount > 0 };
+}
+
+/** The Undo shortcut as Chrome has it; nothing when unbound (the button still works). */
+export function undoShortcutHint(shortcut: string | undefined): string | null {
+  return shortcut ? `${shortcut} undoes the last gesture.` : null;
 }

@@ -378,6 +378,34 @@ describe("recordEventCount", () => {
   });
 });
 
+describe("undoLastEvent", () => {
+  it("removes the last gesture: the popup's count and line follow, and the pages hear which one", async () => {
+    fake.storage.set("recorder", { status: "recording", t0: T0 });
+    fake.sendMessage.mockResolvedValue({
+      undone: { id: "e2", summary: "th «Quantity» · selection", count: 1, lastEvent: "button «Export» · Alt+click" },
+    });
+
+    expect(await commands.undoLastEvent()).toEqual({ ok: true, undone: "th «Quantity» · selection" });
+    expect(fake.sendMessage).toHaveBeenCalledWith({ to: "offscreen", type: "recorder-undo" });
+    expect(fake.storage.get("eventCount")).toBe(1);
+    expect(fake.storage.get("lastEvent")).toBe("button «Export» · Alt+click");
+    expect(fake.storage.get("undone")).toMatchObject({ id: "e2", summary: "th «Quantity» · selection" });
+    expect(state()).toEqual({ status: "recording", t0: T0 });
+  });
+
+  it("says so when there is nothing to undo, and never asks the recorder outside a recording", async () => {
+    fake.storage.set("recorder", { status: "recording", t0: T0 });
+    fake.sendMessage.mockResolvedValue({ undone: null });
+    expect(await commands.undoLastEvent()).toEqual({ ok: false, error: "Nothing to undo." });
+    expect(fake.storage.has("undone")).toBe(false);
+
+    fake.sendMessage.mockClear();
+    fake.storage.set("recorder", { status: "idle" });
+    expect(await commands.undoLastEvent()).toEqual({ ok: false, error: "Undo works while recording." });
+    expect(fake.sendMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe("toggleRecording (keyboard shortcut)", () => {
   it("starts when idle and stops while recording, like the popup's button", async () => {
     fake.sendMessage.mockResolvedValue({ ok: true, t0: T0 });

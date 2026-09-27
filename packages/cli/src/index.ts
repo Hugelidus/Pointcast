@@ -9,6 +9,7 @@ import { CliError } from "./errors";
 import { copyMarkdownToClipboard } from "./process/clipboard";
 import { resolveSessionDir } from "./process/discover";
 import { runProcess } from "./process/run";
+import { runMcpServer } from "./mcp/server";
 import { createEngine } from "./transcribe";
 
 /**
@@ -45,6 +46,8 @@ async function main(): Promise<void> {
       return runTranscribe(command);
     case "process":
       return runProcessCommand(command);
+    case "mcp":
+      return runMcpServer({ dirFlag: fromUserCwd(command.dir), envDir: fromUserCwd(process.env.POINTCAST_DIR || undefined) });
   }
 }
 
@@ -84,6 +87,7 @@ async function runProcessCommand(command: Extract<CliCommand, { command: "proces
     threads: command.threads,
     force: command.force,
     toStdout: command.toStdout,
+    format: command.format,
   });
 
   if (result.transcribed) {

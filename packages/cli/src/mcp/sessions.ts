@@ -1,0 +1,121 @@
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { estimateTokens, fuse, renderMarkdown, type SessionFile } from "@pointcast/core";
+import { CliError } from "../errors";
+import { listSessionDirs, resolveSessionsBase, type ResolveSessionsBaseOptions } from "../process/discover";
+import { readSessionFile } from "../process/session-file";
+import { formatFusionSummary, summarizeFusion } from "../process/summary";
+import { readWordsFileIfPresent } from "../process/words-file";
+
+/** What `list_sessions` reports for one session — enough to pick one, not its full contents. */
+export interface SessionSummary {
+  id: string;
+  dir: string;
+  startedAt: string;
+  durationMs: number;
+  eventCount: number;
+}
+
+/**
+ * Every session under the sessions folder (same discovery as `pointcast process`: `--dir` /
+ * `POINTCAST_DIR` / `<Downloads>/pointcast`), newest first. A folder whose session.json is
+ * missing or malformed is skipped rather than failing the whole list — the MCP tool is read-only
+ * and should stay useful even if one folder is a leftover or a hand-edited fixture.
+ */
+export async function listSessions(options: ResolveSessionsBaseOptions, limit?: number): Promise<SessionSummary[]> {
+  const base = resolveSessionsBase(options);
+  const dirs = await listSessionDirs(base);
+  const summaries: SessionSummary[] = [];
+  for (const dir of limit === undefined ? dirs : dirs.slice(0, limit)) {
+    const session = await readSessionFile(dir).catch(() => undefined);
+    if (session === undefined) continue;
+    summaries.push({
+      id: session.id,
+      dir,
+      startedAt: session.startedAt,
+      durationMs: session.durationMs,
+      eventCount: session.events.length,
+    });
+  }
+  return summaries;
+}
+
+/** Resolves "latest" the same way `pointcast process` does; an explicit id is just joined onto the base. */
+export async function resolveSessionDirById(
+  options: ResolveSessionsBaseOptions,
+  id: string,
+): Promise<string> {
+  const base = resolveSessionsBase(options);
+  if (id === "latest") {
+    const dirs = await listSessionDirs(base);
+    return dirs[0]!;
+  }
+  return path.join(base, id);
+}
+
+export interface GetSessionResult {
+  session: SessionFile;
+  markdown: string;
+  /** True when this call rendered session.md itself because it was missing on disk. */
+  rendered: boolean;
+  chars: number;
+  tokens: number;
+  summaryLine: string;
+}
+
+/**
+ * Returns a session's Markdown spec: session.md if it is already on disk (v2 sessions from the
+ * extension, or anything `pointcast process` already ran on), else rendered on the fly from
+ * session.json + words.json. Never transcribes — this tool is read-only, so a session with no
+ * words.json and no audio (or one whose audio was never processed) fails with a clear message
+ * telling the caller to run `pointcast process` first.
+ */
+export async function getSession(sessionDir: string): Promise<GetSessionResult> {
+  const session = await readSessionFile(sessionDir);
+  const mdPath = path.join(sessionDir, "session.md");
+
+  const existing = await readFile(mdPath, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw new CliError(`Could not read ${mdPath}: ${error.message}`);
+  });
+
+  const words = await readWordsFileIfPresent(sessionDir);
+  if (existing !== undefined && words === undefined) {
+    // session.md exists but words.json doesn't (or was removed) — trust the file on disk rather
+    // than fail; there is nothing to re-render from anyway.
+    return {
+      session,
+      markdown: existing,
+      rendered: false,
+      chars: existing.length,
+      tokens: estimateTokens(existing),
+      summaryLine: "session.md read from disk (no words.json to summarize)",
+    };
+  }
+  if (words === undefined) {
+    throw new CliError(
+      `${sessionDir} has no session.md and no words.json to render one from. Run "pointcast process ${sessionDir}" first.`,
+    );
+  }
+
+  const markdown = existing ?? renderMarkdown(session, words);
+  const { placements } = fuse(session.events, words.words);
+  const summaryLine = formatFusionSummary(summarizeFusion(placements));
+
+  if (existing === undefined) {
+    // Cache it like `process` does, so a second call (or a later `pointcast process`) does not
+    // re-render — session.md is meant to be a normal file in the session folder either way.
+    await writeFile(mdPath, markdown, "utf8").catch(() => {
+      // Best-effort: a read-only sessions folder should not stop the tool from returning content.
+    });
+  }
+
+  return {
+    session,
+    markdown,
+    rendered: existing === undefined,
+    chars: markdown.length,
+    tokens: estimateTokens(markdown),
+    summaryLine,
+  };
+}

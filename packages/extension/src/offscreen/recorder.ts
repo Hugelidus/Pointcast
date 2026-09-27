@@ -6,6 +6,7 @@ import {
   type ProcessingOptions,
   type RecorderStartResult,
   type RecorderStopResult,
+  type RecorderUndoResult,
 } from "../messages";
 import { formatElapsed } from "../popup/view";
 import { decodeRecording, samplesDurationMs } from "./audio";
@@ -38,7 +39,9 @@ export class Recorder {
 
   constructor(private readonly startProcessing: (job: ProcessingJob) => void) {}
 
-  handle(message: OffscreenMessage): Promise<RecorderStartResult | RecorderStopResult | CaptureEventResult> {
+  handle(
+    message: OffscreenMessage,
+  ): Promise<RecorderStartResult | RecorderStopResult | CaptureEventResult | RecorderUndoResult> {
     switch (message.type) {
       case "recorder-start":
         return this.#start();
@@ -46,6 +49,8 @@ export class Recorder {
         return this.#stop(message.extensionVersion, message.sessionId, message.options);
       case "capture-event":
         return Promise.resolve(this.#capture(message.draft));
+      case "recorder-undo":
+        return Promise.resolve(this.#undo());
     }
   }
 
@@ -134,6 +139,26 @@ export class Recorder {
       lastEvent: summarizeEvent(event),
     }).catch(() => undefined);
     return { accepted: true, id: event.id };
+  }
+
+  /**
+   * Undo: drops the last event of the current recording. The service worker writes the new count
+   * and last-event line from this answer, so no "event-count" report is sent here: one writer for
+   * one change.
+   */
+  #undo(): RecorderUndoResult {
+    const log = this.#active?.log;
+    const removed = log?.removeLast();
+    if (!log || !removed) return { undone: null };
+    const last = log.events.at(-1);
+    return {
+      undone: {
+        id: removed.id,
+        summary: summarizeEvent(removed),
+        count: log.events.length,
+        lastEvent: last ? summarizeEvent(last) : null,
+      },
+    };
   }
 }
 

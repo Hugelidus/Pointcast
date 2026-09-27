@@ -30,6 +30,14 @@ export class EventLog {
     return event;
   }
 
+  /**
+   * Removes and returns the last event (Undo), or undefined when there is none. The next event
+   * reuses its id, so ids stay e1..eN without gaps, as docs/session-format.md expects.
+   */
+  removeLast(): CapturedEvent | undefined {
+    return this.#events.pop();
+  }
+
   get events(): readonly CapturedEvent[] {
     return this.#events;
   }

@@ -7,8 +7,12 @@ import {
   LAST_MARKDOWN_KEY,
   parseLastEvent,
   parseState,
+  parseUndone,
+  SITES_KEY,
   STATE_KEY,
+  UNDONE_KEY,
   type RecorderState,
+  type UndoneEvent,
 } from "./recorder-state";
 
 /** chrome.storage.session: in memory, survives service worker restarts, cleared with the browser (D6). */
@@ -39,8 +43,11 @@ export async function readLastEvent(): Promise<string | undefined> {
   return parseLastEvent(stored[LAST_EVENT_KEY]);
 }
 
-/** The count and the event that produced it, in one write: the popup never shows one without the other. */
-export async function writeCapturedEvent(count: number, lastEvent: string): Promise<void> {
+/**
+ * The count and the event that produced it, in one write: the popup never shows one without the
+ * other. `lastEvent` is null when an Undo removed the only event.
+ */
+export async function writeCapturedEvent(count: number, lastEvent: string | null): Promise<void> {
   await area.set({ [EVENT_COUNT_KEY]: count, [LAST_EVENT_KEY]: lastEvent });
 }
 
@@ -49,8 +56,22 @@ export async function resetCapturedEvents(): Promise<void> {
   await area.set({ [EVENT_COUNT_KEY]: 0, [LAST_EVENT_KEY]: null });
 }
 
+/** Only the service worker writes it, after the recorder removed an event (Undo). */
+export async function writeUndone(undone: UndoneEvent): Promise<void> {
+  await area.set({ [UNDONE_KEY]: undone });
+}
+
+/** Only the service worker writes it, after syncing the enabled sites' content scripts. */
+export async function writeEnabledSites(sites: string[]): Promise<void> {
+  await area.set({ [SITES_KEY]: sites });
+}
+
 export interface StoredChanges {
   state?: RecorderState;
+  /** Present when an Undo happened. */
+  undone?: UndoneEvent;
+  /** Present when the enabled sites changed. */
+  sites?: string[];
   eventCount?: number;
   /** Present when it changed; null when it was cleared (a new recording started). */
   lastEvent?: string | null;
@@ -64,10 +85,14 @@ export function watchStore(onChange: (changes: StoredChanges) => void): () => vo
     const state = changes[STATE_KEY];
     const count = changes[EVENT_COUNT_KEY];
     const lastEvent = changes[LAST_EVENT_KEY];
+    const undone = parseUndone(changes[UNDONE_KEY]?.newValue);
     if (state) result.state = parseState(state.newValue);
+    if (undone) result.undone = undone;
+    const sites = changes[SITES_KEY];
+    if (sites) result.sites = Array.isArray(sites.newValue) ? sites.newValue.filter((site) => typeof site === "string") : [];
     if (count) result.eventCount = typeof count.newValue === "number" ? count.newValue : 0;
     if (lastEvent) result.lastEvent = parseLastEvent(lastEvent.newValue) ?? null;
-    if (state || count || lastEvent) onChange(result);
+    if (state || count || lastEvent || undone || sites) onChange(result);
   };
   browser.storage.onChanged.addListener(listener);
   return () => browser.storage.onChanged.removeListener(listener);

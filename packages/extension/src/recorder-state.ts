@@ -76,6 +76,28 @@ export const LAST_EVENT_KEY = "lastEvent";
  */
 export const LAST_MARKDOWN_KEY = "lastMarkdown";
 
+/**
+ * chrome.storage.session key holding the last Undo: which event was removed, so the content
+ * script that captured it can flash the element, and every visible page can say what was undone.
+ * `at` makes each Undo a change even when the same id is undone twice (e3 undone, a new e3
+ * captured, undone again), because storage.onChanged only fires for a different value.
+ */
+export const UNDONE_KEY = "undone";
+
+export interface UndoneEvent {
+  id: string;
+  summary: string;
+  at: number;
+}
+
+/**
+ * chrome.storage.session key holding the enabled sites (match patterns), written by the service
+ * worker after each sync (background/site-scripts.ts). A page on a site the user just removed
+ * reads it and releases itself at once: Chrome keeps running a content script after its host
+ * permission is gone, until the page reloads.
+ */
+export const SITES_KEY = "sites";
+
 export const IDLE_STATE: RecorderState = { status: "idle" };
 
 /** Storage may hold anything (or nothing, after a browser restart); fall back to idle. */
@@ -101,4 +123,11 @@ export function toggleCommand(state: RecorderState): "start" | "stop" {
 /** The stored summary, or undefined when there is none (cleared, never set, or malformed). */
 export function parseLastEvent(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** The stored Undo, or undefined when there is none or it is malformed. */
+export function parseUndone(value: unknown): UndoneEvent | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { id, summary, at } = value as Partial<UndoneEvent>;
+  return typeof id === "string" && typeof summary === "string" && typeof at === "number" ? { id, summary, at } : undefined;
 }

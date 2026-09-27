@@ -1,7 +1,10 @@
 import { UI_ATTRIBUTE, type CapturedEventDraft, type Gesture, type SelectionInfo } from "@pointcast/core";
 import { describeElement } from "./describe";
+import { isShadowRoot } from "./dom";
 import { DEFAULT_CAPTURE_OPTIONS, type CaptureOptions } from "./options";
+import { redactPersonalText } from "./personal";
 import { boundaryElement, readRange } from "./selection";
+import { readStyles } from "./styles";
 import { redactUrl } from "./url";
 
 /**
@@ -21,8 +24,27 @@ interface RangeSnapshot {
   endOffset: number;
 }
 
-function snapshotSelection(doc: Document): RangeSnapshot | undefined {
-  const selection = doc.getSelection();
+type SelectionRoot = ShadowRoot & { getSelection?: () => Selection | null };
+
+/** The open shadow roots an event passed through, innermost first. */
+function shadowRootsOf(event: Event): SelectionRoot[] {
+  return event.composedPath().filter((node) => isShadowRoot(node as Node)) as SelectionRoot[];
+}
+
+/**
+ * The selection a gesture made. Chrome keeps a selection made inside a shadow tree on that
+ * shadow root (ShadowRoot.getSelection, Chrome-only); document.getSelection() then reports a
+ * range on <body> (verified in Chromium 153). So the given shadow roots are asked first.
+ */
+function activeSelection(doc: Document, roots: readonly SelectionRoot[]): Selection | null {
+  for (const root of roots) {
+    const selection = typeof root.getSelection === "function" ? root.getSelection() : null;
+    if (selection !== null && selection.rangeCount > 0 && !selection.isCollapsed) return selection;
+  }
+  return doc.getSelection();
+}
+
+function snapshotSelection(selection: Selection | null): RangeSnapshot | undefined {
   if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) return undefined;
   const { startContainer, startOffset, endContainer, endOffset } = selection.getRangeAt(0);
   return { startContainer, startOffset, endContainer, endOffset };
@@ -47,10 +69,11 @@ function cancel(event: Event): void {
 
 /**
  * The element a mouse event is about. Clicks on an icon land on an inner <path>; the element
- * that owns the icon (usually a button or link) is what the user meant.
+ * that owns the icon (usually a button or link) is what the user meant. composedPath()[0] is
+ * the real target inside an open shadow root, where event.target seen from window is the host.
  */
 function eventElement(event: Event): Element | null {
-  const target = event.target as Node | null;
+  const target = (event.composedPath()[0] ?? event.target) as Node | null;
   if (target === null || typeof target.nodeType !== "number") return null; // window/document
   const el = boundaryElement(target);
   const svg = el?.closest("svg");
@@ -88,12 +111,19 @@ export function startCapture(
   let pressedAt = 0;
   let altGesture = false;
   let selectionAtPress: RangeSnapshot | undefined;
+  // A drag that starts inside a web component often ends outside it: remember its shadow roots.
+  let shadowRootsAtPress: SelectionRoot[] = [];
   let selectEmitted = false;
 
   const url = (): string => redactUrl(win.location.href);
 
   const emitElementEvent = (gesture: Gesture, target: Element, at: number): void => {
-    emit({ gesture, atStart: at, atEnd: at, url: url(), element: describeElement(target, settings) }, target);
+    const element = describeElement(target, settings);
+    // Styles only for the element pointed at (visual requests are about it), never for a
+    // sensitive one: a computed width can hint at the length of a hidden value.
+    const styles = element.sensitive ? undefined : readStyles(target);
+    if (styles !== undefined) element.styles = styles;
+    emit({ gesture, atStart: at, atEnd: at, url: url(), element }, target);
   };
 
   const beginGesture = (event: MouseEvent): void => {
@@ -103,7 +133,8 @@ export function startCapture(
     altGesture = event.altKey;
     // Taken before the browser's default action, so a selection made by this very press
     // (drag or double-click) can be told apart from one left over from earlier.
-    selectionAtPress = snapshotSelection(doc);
+    shadowRootsAtPress = shadowRootsOf(event);
+    selectionAtPress = snapshotSelection(activeSelection(doc, shadowRootsAtPress));
     selectEmitted = false;
   };
 
@@ -115,8 +146,8 @@ export function startCapture(
   };
 
   /** Emits a `select` for the current selection when this gesture created it. */
-  const captureSelection = (): void => {
-    const selection = doc.getSelection();
+  const captureSelection = (event: Event): void => {
+    const selection = activeSelection(doc, [...shadowRootsOf(event), ...shadowRootsAtPress]);
     if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
     if (sameRange(selectionAtPress, range)) return;
@@ -127,7 +158,8 @@ export function startCapture(
     if (reading.text === "" && !reading.sensitive) return; // e.g. a drag inside a text field
 
     const releasedAt = settings.now();
-    const info: SelectionInfo = { text: reading.text };
+    const text = settings.redactPersonalData ? redactPersonalText(reading.text) : reading.text;
+    const info: SelectionInfo = { text };
     const isLarge =
       LARGE_CONTAINER_TAGS.has(container.localName) ||
       container.getElementsByTagName("*").length > settings.largeContainerElements;
@@ -158,7 +190,7 @@ export function startCapture(
       return;
     }
     phase = "up";
-    if (!isPointcastUi(eventElement(event))) captureSelection();
+    if (!isPointcastUi(eventElement(event))) captureSelection(event);
   };
 
   const onClick = (event: MouseEvent): void => {
@@ -192,7 +224,7 @@ export function startCapture(
       cancel(event);
       return;
     }
-    if (!selectEmitted && !isPointcastUi(eventElement(event))) captureSelection();
+    if (!selectEmitted && !isPointcastUi(eventElement(event))) captureSelection(event);
   };
 
   const listeners: [string, (event: MouseEvent) => void][] = [

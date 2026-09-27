@@ -1,8 +1,11 @@
 import type { ElementInfo, SourceRef } from "@pointcast/core";
+import { requestComponent } from "./component-bridge";
+import { composedParent, isShadowRoot } from "./dom";
 import { isGeneratedId } from "./noise";
 import { DEFAULT_DESCRIBE_OPTIONS, type DescribeOptions } from "./options";
+import { redactPersonalText } from "./personal";
 import { isSensitive, sanitizeHtml } from "./sanitize";
-import { buildSelector } from "./selector";
+import { buildComposedSelector } from "./selector";
 import { collapseWhitespace, truncate, visibleText } from "./text";
 
 const MAX_TEXT = 200;
@@ -45,8 +48,11 @@ function labelOf(el: Element, options: DescribeOptions): string | undefined {
     () => (sensitive ? undefined : el.getAttribute("aria-label")),
     () => {
       const ids = el.getAttribute("aria-labelledby")?.split(/\s+/) ?? [];
+      // ids are scoped to the element's tree: the shadow root when it sits inside one.
+      const root = el.getRootNode() as Document | ShadowRoot;
+      const scope = typeof root.getElementById === "function" ? root : el.ownerDocument;
       return ids
-        .map((id) => el.ownerDocument.getElementById(id))
+        .map((id) => scope.getElementById(id))
         .map((ref) => (ref === null ? "" : textOf(ref, options)))
         .join(" ");
     },
@@ -130,7 +136,8 @@ function pathSegment(el: Element, options: DescribeOptions): string {
 
   const role = el.getAttribute("role");
   let segment = role ? `${el.localName}[role=${role}]` : el.localName;
-  const parent = el.parentElement;
+  // parentNode, not parentElement: a direct child of a shadow root has siblings too.
+  const parent = el.parentNode as ParentNode | null;
   const sameTag = parent === null ? [] : Array.from(parent.children).filter((c) => c.localName === el.localName);
   if (sameTag.length > 1) segment += `[${sameTag.indexOf(el) + 1}]`;
   return segment;
@@ -142,12 +149,23 @@ function isPathLandmark(el: Element): boolean {
   return role !== null && role !== "presentation" && role !== "none";
 }
 
-/** Readable landmark path, e.g. "main › section#orders › table#orders-table › thead › tr › th[3]". */
+/** Marks where the path enters a shadow tree: "my-card › #shadow-root › button". */
+const SHADOW_BOUNDARY = "#shadow-root";
+
+/**
+ * Readable landmark path, e.g. "main › section#orders › table#orders-table › thead › tr › th[3]".
+ * Crosses open shadow roots: the host is always named, followed by "#shadow-root", because the
+ * boundary tells the agent the element lives inside a web component.
+ */
 export function readablePath(el: Element, options: DescribeOptions = DEFAULT_DESCRIBE_OPTIONS): string {
   const segments: string[] = [];
-  for (let current: Element | null = el; current !== null; current = current.parentElement) {
+  let isHost = false;
+  for (let current: Element | null = el; current !== null; ) {
     if (current !== el && (current.localName === "body" || current.localName === "html")) break;
-    if (current === el || isPathLandmark(current)) segments.unshift(pathSegment(current, options));
+    if (current === el || isHost || isPathLandmark(current)) segments.unshift(pathSegment(current, options));
+    isHost = current.parentElement === null && isShadowRoot(current.parentNode);
+    if (isHost) segments.unshift(SHADOW_BOUNDARY);
+    current = composedParent(current);
   }
   if (segments.length > MAX_PATH_SEGMENTS) {
     // Keep the outermost landmark and the part nearest the element; the middle adds little.
@@ -158,9 +176,12 @@ export function readablePath(el: Element, options: DescribeOptions = DEFAULT_DES
 
 // --------------------------------------------------------------------------------- source
 
-/** Parses "file:line[:col]"; a value without a trailing line number is kept as a file only. */
+/**
+ * Parses "file:line[:col]"; a value without a trailing line number is kept as a file only.
+ * A trailing ":tag" is ignored: code-inspector-plugin writes "src/App.vue:12:5:div".
+ */
 function parseSource(value: string, attribute: string, distance: number): SourceRef {
-  const match = /^(.+?):(\d+)(?::(\d+))?$/.exec(value.trim());
+  const match = /^(.+?):(\d+)(?::(\d+))?(?::[A-Za-z][\w.-]*)?$/.exec(value.trim());
   if (match === null) return { file: value.trim(), attribute, distance };
   const [, file = "", line, column] = match;
   return {
@@ -175,7 +196,7 @@ function parseSource(value: string, attribute: string, distance: number): Source
 /** Source location from the element or its nearest ancestor carrying a source attribute (D9). */
 export function findSource(el: Element, sourceAttributes: readonly string[]): SourceRef | undefined {
   let distance = 0;
-  for (let current: Element | null = el; current !== null; current = current.parentElement, distance++) {
+  for (let current: Element | null = el; current !== null; current = composedParent(current), distance++) {
     for (const attribute of sourceAttributes) {
       const value = current.getAttribute(attribute);
       if (value) return parseSource(value, attribute, distance);
@@ -187,8 +208,26 @@ export function findSource(el: Element, sourceAttributes: readonly string[]): So
 // ------------------------------------------------------------------------------- describe
 
 /**
+ * Personal-data redaction over every free-text field (CaptureOptions.redactPersonalData).
+ * A selector that changed no longer matches the page, so it stops claiming to be unique.
+ */
+function redactPersonal(info: ElementInfo): ElementInfo {
+  const selector = redactPersonalText(info.selector);
+  return {
+    ...info,
+    text: redactPersonalText(info.text),
+    ...(info.label !== undefined ? { label: redactPersonalText(info.label) } : {}),
+    ...(info.hint !== undefined ? { hint: redactPersonalText(info.hint) } : {}),
+    selector,
+    selectorUnique: info.selectorUnique && selector === info.selector,
+    path: redactPersonalText(info.path),
+    html: redactPersonalText(info.html),
+  };
+}
+
+/**
  * Everything the session keeps about one element: grep keys for the agent (text, label, hint,
- * path, source) and a unique selector for machines (D3). Already sanitized (D8): sensitive
+ * path, source, component) and a selector for machines (D3). Already sanitized (D8): sensitive
  * elements keep tag, selector, path and label, with empty text and redacted html.
  */
 export function describeElement(el: Element, options: Partial<DescribeOptions> = {}): ElementInfo {
@@ -197,13 +236,15 @@ export function describeElement(el: Element, options: Partial<DescribeOptions> =
   const text = sensitive ? "" : visibleText(el, settings, MAX_TEXT);
   const label = labelOf(el, settings);
   const hint = hintOf(el, settings);
-  const { selector, unique } = buildSelector(el, {
+  const { selector, unique } = buildComposedSelector(el, {
     sourceAttributes: settings.sourceAttributes,
     sensitiveAttribute: settings.sensitiveAttribute,
   });
   const source = findSource(el, settings.sourceAttributes);
+  // Names and file positions only (component-bridge.ts), so it is kept for sensitive elements too.
+  const component = requestComponent(el);
 
-  return {
+  const info: ElementInfo = {
     tag: el.localName,
     text,
     // A label equal to the text would only repeat it in the Markdown.
@@ -214,6 +255,8 @@ export function describeElement(el: Element, options: Partial<DescribeOptions> =
     path: readablePath(el, settings),
     html: sanitizeHtml(el, settings),
     ...(source !== undefined ? { source } : {}),
+    ...(component !== undefined ? { component } : {}),
     ...(sensitive ? { sensitive: true } : {}),
   };
+  return settings.redactPersonalData ? redactPersonal(info) : info;
 }

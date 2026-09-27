@@ -205,10 +205,11 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 - *Note 2026-09-26 (product decision: plain clicks are no longer recorded at all).* The click-match penalty above was a half-measure: it still recorded every plain click and only nudged fusion to prefer a nearby point or selection. In a real recording, plain clicks on containers and navigation (a tab, a row, a "View orders" button) produced noise in the appendix without narration ever pointing at them, and choosing automatically which clicks are meaningful and which are just using the app is not a problem worth solving — pointing correctly is cheap for the user and hard to infer reliably from timing alone. So capture drops plain clicks entirely: `capture.ts`'s `onClick` only cancels and emits for Alt+click; a plain click is not cancelled, not flashed, and produces no draft. This is capture-side only:
   - `Gesture` keeps its `"click"` value (`packages/core/src/schema.ts`) and fusion keeps matching `click` events with `clickMatchPenaltyMs`, so sessions recorded before this change (e.g. `fixtures/sessions/e2e-es`) still load and process unchanged;
   - only newly recorded sessions stop producing `click` events.
+- *Note 2026-09-27 (Undo).* A mis-pointed gesture used to stay in the spec, and the only fix was to record again. **Undo** (popup button, or **Alt+Shift+U**) removes the last captured event while recording. The recorder drops it from its log, so the next gesture reuses its id and ids stay `e1..eN`; the service worker updates the popup's count and last-event line, and stores the undone id in `storage.session`, from which the page that captured it flashes the element in grey (dashed, never the capture red) and every visible page's pill says *Undone: button «Export» · Alt+click* for a moment. Only the last event, one press at a time: key repeat is ignored like Record/Stop's. Alt+Shift+Z was the first choice, but Chrome 153 refuses it as a suggested key (`src/shortcut.ts`).
 
 ## D8. Privacy
 
-- Runs only on local development hosts: `localhost`, `127.0.0.1`, `[::1]`, `*.localhost`, `*.test` (any port).
+- Runs only on local development hosts: `localhost`, `127.0.0.1`, `[::1]`, `*.localhost`, `*.test` (any port), plus the sites the user enables one by one (note 2026-09-27).
 - Form field values are never captured. Text inside sensitive elements is redacted. Sensitive = `type="password"`, `autocomplete` in `current-password | new-password | one-time-code | cc-*`, or a configurable marker attribute (default `data-sensitive`) on the element or any ancestor.
 - Attribute **allowlist**, not blocklist: anything unforeseen is excluded by default.
 - Audio never leaves the machine with the default engine.
@@ -221,6 +222,12 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
   - more secret parameter names: `jwt`, `state`, `nonce`, `credential`;
   - token-shaped values anywhere, including path segments such as `/reset/<token>/`;
   - a link's `href` is used in a selector only when redaction would not change it.
+
+*Note 2026-09-27 (enabling pointcast on other sites).* Local dev hosts stay the default and need nothing. Any other http(s) site can be enabled **one host at a time**, from the popup, by the user:
+- **Why.** Staging servers, preview deployments and internal tools are where UI feedback often happens, and they are not on `localhost`. Asking for all sites up front would make every install a "read and change all your data" extension for a tool that needs one host at a time.
+- **How.** `optional_host_permissions: http://*/*, https://*/*` grants nothing at install. When the active tab is not local, the popup shows its host (it can read the URL thanks to `activeTab`, which only covers the tab the user opened the popup on) and **Enable on `<host>`**, which requests `*://<host>/*` (both schemes, any port, no subdomains); Chrome asks the user. The service worker then registers both content scripts for the granted hosts with `scripting.registerContentScripts` (persistent): the capture script and the MAIN-world framework script (`content-scripts/framework.js`, `world: MAIN`), with the manifest's timing, and attaches to the site's open tabs so the current page works without a reload. It does this on `permissions.onAdded`, not in the popup, because Chrome's permission prompt can close the popup before the request resolves.
+- **One source of truth.** The granted permissions *are* the list of enabled sites; the only copy is a mirror in `storage.session` that open pages follow. Every grant or removal (also from Chrome's own *Site access* menu) and every install/update re-syncs the registration from them (`background/site-scripts.ts`). **Remove `<host>`** in the popup drops the permission; open pages of that site release themselves at once (they follow the site list in `storage.session`), because Chrome keeps a content script running after its permission is gone.
+- **Privacy.** On a non-local page, capture runs with `redactPersonalData: true`: text that looks like personal data is redacted on top of the rules above, because a real site shows real people's data, not your fixtures. The popup says so next to the Enable/Remove button. Everything else in D8 applies unchanged.
 
 ## D9. Source mapping
 
@@ -235,4 +242,4 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 
 ## Out of scope for Phase 1
 
-iframes, shadow DOM and canvas content; a UI to configure hosts; MCP server; Phase 2 source injectors; Firefox. (Transcription inside the extension was pulled forward on 2026-09-27: D1, D2 and D6 notes.)
+iframes, shadow DOM and canvas content; a UI to configure hosts beyond enabling the current site (D8 note 2026-09-27); MCP server; Phase 2 source injectors; Firefox. (Transcription inside the extension was pulled forward on 2026-09-27: D1, D2 and D6 notes.)

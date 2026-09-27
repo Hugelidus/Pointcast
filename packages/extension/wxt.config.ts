@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "wxt";
 import { LOCAL_HOST_MATCHES } from "./src/hosts";
-import { SUGGESTED_TOGGLE_SHORTCUT, TOGGLE_RECORDING_COMMAND } from "./src/shortcut";
+import { SUGGESTED_TOGGLE_SHORTCUT, SUGGESTED_UNDO_SHORTCUT, TOGGLE_RECORDING_COMMAND, UNDO_EVENT_COMMAND } from "./src/shortcut";
 
 /**
  * ONNX Runtime's WASM build as transformers.js loads it in a browser: the "asyncify" variant of
@@ -53,11 +53,17 @@ export default defineConfig({
     // downloads: the only way an extension can write files to disk (D6).
     // scripting: inject the content script into local tabs that were open before the extension
     // was installed or reloaded; Chrome only injects manifest scripts into later page loads (D6).
+    // Also registers the content scripts of the sites the user enabled (D8 note 2026-09-27).
     // notifications: "copied" / "failed" when processing ends, for a user who looked away.
     // alarms: the processing timeout; a service worker's setTimeout dies with the worker (D6).
     // unlimitedStorage: the Whisper model (291 MB) lives in the Cache API.
-    permissions: ["storage", "offscreen", "downloads", "scripting", "notifications", "alarms", "unlimitedStorage"],
+    // activeTab: when the user opens the popup, it may read the active tab's URL, so it can
+    // offer "Enable on <host>" for that site; no access to any other tab or site (D8 note).
+    permissions: ["storage", "offscreen", "downloads", "scripting", "notifications", "alarms", "unlimitedStorage", "activeTab"],
     host_permissions: [...LOCAL_HOST_MATCHES],
+    // Any other site only when the user enables it, one host at a time, from the popup; Chrome
+    // asks them first. Declared optional, so installing grants nothing beyond local hosts (D8).
+    optional_host_permissions: ["http://*/*", "https://*/*"],
     action: { default_title: "pointcast" },
     // ONNX Runtime compiles WebAssembly, which extension pages refuse without 'wasm-unsafe-eval'.
     content_security_policy: {
@@ -72,6 +78,10 @@ export default defineConfig({
       [TOGGLE_RECORDING_COMMAND]: {
         suggested_key: { default: SUGGESTED_TOGGLE_SHORTCUT },
         description: "Start or stop recording",
+      },
+      [UNDO_EVENT_COMMAND]: {
+        suggested_key: { default: SUGGESTED_UNDO_SHORTCUT },
+        description: "Undo the last pointing gesture",
       },
     },
   },

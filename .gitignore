@@ -25,3 +25,7 @@ Thumbs.db
 # Playwright e2e output
 test-results/
 playwright-report/
+
+# Evaluation: cloned apps and run outputs (eval/README.md)
+eval/.apps/
+eval/.runs/

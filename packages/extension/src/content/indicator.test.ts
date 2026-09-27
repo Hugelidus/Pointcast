@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UI_ATTRIBUTE } from "@pointcast/core";
 import type { RecorderState } from "../recorder-state";
-import { createIndicator, followWithPill } from "./indicator";
+import { createIndicator, followWithPill, NOTICE_MS } from "./indicator";
 
 const selector = `[${UI_ATTRIBUTE}]`;
 const pill = () => document.querySelector(selector)?.shadowRoot?.querySelector(".pill");
@@ -58,6 +58,29 @@ describe("createIndicator", () => {
 
 describe("followWithPill", () => {
   afterEach(() => vi.useRealTimers());
+
+  it("shows a notice instead of REC for a moment while recording, then REC again", () => {
+    vi.useFakeTimers();
+    let now = 1_000_000;
+    const render = vi.fn();
+    const follower = followWithPill({ render }, () => now);
+    follower.update({ status: "recording", t0: now });
+    follower.notice("Undone: button «Export» · Alt+click");
+    expect(render).toHaveBeenLastCalledWith({ kind: "notice", text: "Undone: button «Export» · Alt+click" });
+
+    now += NOTICE_MS;
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(render).toHaveBeenLastCalledWith({ kind: "recording" });
+  });
+
+  it("never lets a notice hide the processing estimate", () => {
+    const render = vi.fn();
+    const follower = followWithPill({ render }, () => 1_000_000);
+    follower.update({ status: "idle" });
+    follower.notice("Undone: th · selection");
+    expect(render).toHaveBeenLastCalledWith(null);
+    follower.stop();
+  });
 
   it("redraws every second while the view follows the clock, and stops when it is over", () => {
     vi.useFakeTimers();

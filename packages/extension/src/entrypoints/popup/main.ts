@@ -10,11 +10,16 @@ import {
   processingPanel,
   resultView,
   shortcutHint,
+  siteView,
   tabCaptureView,
+  undoShortcutHint,
+  undoView,
+  type SiteStatus,
 } from "../../popup/view";
 import { languageName, WHISPER_LANGUAGES, type Settings } from "../../processing/settings";
 import { IDLE_STATE, toggleCommand, type RecorderState } from "../../recorder-state";
-import { TOGGLE_RECORDING_COMMAND } from "../../shortcut";
+import { TOGGLE_RECORDING_COMMAND, UNDO_EVENT_COMMAND } from "../../shortcut";
+import { enabledSiteFor, enabledSitePatterns, patternHost, sitePattern } from "../../sites";
 import {
   readEventCount,
   readLastEvent,
@@ -39,6 +44,11 @@ const messageEl = byId("message");
 const tabStatusEl = byId("tab-status");
 const lastEventEl = byId("last-event");
 const shortcutEl = byId("shortcut");
+const undoShortcutEl = byId("undo-shortcut");
+const undoEl = byId<HTMLButtonElement>("undo");
+const siteEl = byId("site");
+const siteToggleEl = byId<HTMLButtonElement>("site-toggle");
+const siteNoteEl = byId("site-note");
 const progressEl = byId("progress");
 const progressTextEl = byId("progress-text");
 const progressFillEl = byId("progress-fill");
@@ -63,6 +73,13 @@ let tabCapture: TabCapture | undefined;
 let lastCheck = 0;
 /** The last session's Markdown, for "Copy again"; read again whenever the status changes. */
 let lastMarkdown: string | undefined;
+let eventCount = 0;
+let undoPending = false;
+/**
+ * The active tab's remote site, when it is one pointcast can be enabled on; `pattern` is the
+ * permission to request, or the granted one to remove.
+ */
+let site: (SiteStatus & { pattern: string }) | undefined;
 
 function showMessage(text: string | null, isError = false): void {
   messageEl.hidden = text === null;
@@ -105,9 +122,16 @@ function render(): void {
   toggleEl.className = view.buttonText === "Stop" ? "stop" : "record";
   toggleEl.disabled = !view.buttonEnabled || commandPending;
   showMessage(view.message?.text ?? null, view.message?.isError);
-  const tab = tabCaptureView(tabCapture, state);
+  const tab = tabCaptureView(tabCapture, state, site && !site.enabled ? site.host : undefined);
   tabStatusEl.textContent = tab.text;
   tabStatusEl.dataset["tone"] = tab.tone;
+  const undo = undoView(state, eventCount);
+  undoEl.hidden = !undo.visible;
+  undoEl.disabled = !undo.enabled || undoPending;
+  const siteSection = siteView(site);
+  siteEl.hidden = siteSection === null;
+  siteToggleEl.textContent = siteSection?.button ?? "";
+  siteNoteEl.textContent = siteSection?.note ?? "";
   const last = lastEventText(state, lastEvent);
   lastEventEl.hidden = last === null;
   lastEventEl.textContent = last ?? "";
@@ -121,21 +145,30 @@ function render(): void {
  */
 async function renderShortcut(): Promise<void> {
   let text: string | null = null;
+  let undoText: string | null = null;
   try {
-    const command = (await browser.commands.getAll()).find((c) => c.name === TOGGLE_RECORDING_COMMAND);
+    const commands = await browser.commands.getAll();
     // Chrome reports an unbound command with a blank shortcut.
-    text = shortcutHint(command === undefined ? undefined : (command.shortcut ?? ""));
+    const binding = (name: string) => {
+      const command = commands.find((c) => c.name === name);
+      return command === undefined ? undefined : (command.shortcut ?? "");
+    };
+    text = shortcutHint(binding(TOGGLE_RECORDING_COMMAND));
+    undoText = undoShortcutHint(binding(UNDO_EVENT_COMMAND));
   } catch (error) {
     console.error("[pointcast] could not read the keyboard shortcuts", error);
   }
   shortcutEl.hidden = text === null;
   shortcutEl.textContent = text ?? "";
+  undoShortcutEl.hidden = undoText === null;
+  undoShortcutEl.textContent = undoText ?? "";
 }
 
 /**
  * The tab the popup reports on: the active tab of the window it was opened from. The e2e suite
  * opens popup.html in a tab of its own, where the active tab is the popup itself, so it names
- * the tab to check with ?tab=<id>. `url` is only known for local dev hosts (host permissions).
+ * the tab to check with ?tab=<id>. `url` is known for local dev hosts and enabled sites (host
+ * permissions) and for the active tab when the user opened the popup from the toolbar (activeTab).
  */
 async function targetTab(): Promise<{ id: number; url: string | undefined } | undefined> {
   const named = new URLSearchParams(location.search).get("tab");
@@ -147,18 +180,31 @@ async function targetTab(): Promise<{ id: number; url: string | undefined } | un
 }
 
 /**
- * Shows whether the tab is captured. For a local tab, the service worker attaches pointcast
- * first (it injects the content script if the tab has none); any other tab is answered here,
- * without waking the service worker. Checked again whenever the recorder status changes,
- * e.g. after a start that attached every local tab.
+ * The active tab's remote site and whether it is enabled, from the granted permissions (the
+ * only record of enabled sites, sites.ts). Undefined for local dev hosts and non-web pages.
+ */
+async function siteOf(url: string | undefined): Promise<(SiteStatus & { pattern: string }) | undefined> {
+  const pattern = sitePattern(url);
+  if (pattern === undefined) return undefined;
+  const granted = enabledSiteFor(url, enabledSitePatterns((await browser.permissions.getAll()).origins));
+  return { host: patternHost(pattern), enabled: granted !== undefined, pattern: granted ?? pattern };
+}
+
+/**
+ * Shows whether the tab is captured. For a local tab or an enabled site, the service worker
+ * attaches pointcast first (it injects the content script if the tab has none); any other tab
+ * is answered here, without waking the service worker. Checked again whenever the recorder
+ * status changes, e.g. after a start that attached every captured tab.
  */
 async function checkTab(): Promise<void> {
   const check = ++lastCheck;
   let result: TabCapture;
+  let tabSite: typeof site;
   try {
     const tab = await targetTab();
+    tabSite = await siteOf(tab?.url);
     result =
-      tab === undefined || !isLocalDevUrl(tab.url)
+      tab === undefined || !(isLocalDevUrl(tab.url) || tabSite?.enabled)
         ? { status: "not-local" }
         : ((await sendMessage({ to: "background", type: "attach-tab", tabId: tab.id })) ?? {
             status: "unavailable",
@@ -169,8 +215,44 @@ async function checkTab(): Promise<void> {
   }
   if (check !== lastCheck) return;
   tabCapture = result;
+  site = tabSite;
   render();
 }
+
+/**
+ * Enable: Chrome asks the user for this one host; on a yes, the service worker registers the
+ * content scripts and attaches to the site's open tabs (permissions.onAdded in background.ts),
+ * because Chrome's prompt may close this popup before the request resolves. Remove: the
+ * permission goes, the service worker unregisters the scripts, and open pages of the site
+ * release themselves (content.ts).
+ */
+siteToggleEl.addEventListener("click", async () => {
+  if (!site) return;
+  const origins = [site.pattern];
+  try {
+    if (site.enabled) await browser.permissions.remove({ origins });
+    else if (!(await browser.permissions.request({ origins }))) return;
+  } catch (error) {
+    showMessage(error instanceof Error ? error.message : String(error), true);
+    return;
+  }
+  await checkTab();
+});
+
+undoEl.addEventListener("click", async () => {
+  undoPending = true;
+  render();
+  try {
+    const result = await sendMessage({ to: "background", type: "undo" });
+    undoPending = false;
+    render();
+    if (result) showMessage(result.ok ? `Undone: ${result.undone}` : result.error, !result.ok);
+  } catch (error) {
+    undoPending = false;
+    render();
+    showMessage(error instanceof Error ? error.message : String(error), true);
+  }
+});
 
 toggleEl.addEventListener("click", async () => {
   commandPending = true;
@@ -236,7 +318,10 @@ watchStore((changes) => {
       });
     }
   }
-  if (changes.eventCount !== undefined) eventsEl.textContent = String(changes.eventCount);
+  if (changes.eventCount !== undefined) {
+    eventCount = changes.eventCount;
+    eventsEl.textContent = String(eventCount);
+  }
   if (changes.lastEvent !== undefined) lastEvent = changes.lastEvent ?? undefined;
   render();
 });
@@ -251,6 +336,7 @@ const [initialState, initialCount, initialLastEvent, initialMarkdown, settings] 
 state = initialState;
 lastEvent = initialLastEvent;
 lastMarkdown = initialMarkdown;
+eventCount = initialCount;
 eventsEl.textContent = String(initialCount);
 renderSettings(settings);
 render();

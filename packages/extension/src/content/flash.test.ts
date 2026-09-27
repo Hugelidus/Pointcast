@@ -43,6 +43,13 @@ describe("flashElement", () => {
     expect(overlays()).toHaveLength(0);
   });
 
+  it("draws an undone element in grey and dashed, never in the capture red", () => {
+    flashElement(document.getElementById("target") as Element, FLASH_MS, true);
+    const outline = overlays()[0]?.style.getPropertyValue("outline") ?? "";
+    expect(outline).toContain("dashed");
+    expect(outline).not.toContain("solid");
+  });
+
   it("gives each captured element its own overlay", () => {
     const target = document.getElementById("target") as Element;
     flashElement(target);

@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { attachTab, createTabAttacher, type TabAccess } from "./content-scripts";
 
+// The Chrome-facing part of site-scripts.ts (and the storage it writes) is not needed here.
+vi.mock("./site-scripts", () => ({ enabledSites: async () => [] }));
+
 const LOCAL = { id: 7, url: "http://localhost:5173/orders" };
 const NO_RECEIVER = new Error("Could not establish connection. Receiving end does not exist.");
 
@@ -35,6 +38,15 @@ describe("attachTab", () => {
     expect(access.inject).not.toHaveBeenCalled();
   });
 
+  it("attaches to a site the user enabled, and only to that host", async () => {
+    const access = fakeTab();
+    const sites = ["*://example.com/*"];
+    expect(await attachTab({ id: 3, url: "https://example.com/admin" }, access, sites)).toEqual({ status: "attached" });
+    expect(await attachTab({ id: 4, url: "https://www.example.com/" }, access, sites)).toEqual({ status: "not-local" });
+    expect(access.inject).toHaveBeenCalledTimes(1);
+    expect(access.inject).toHaveBeenCalledWith(3);
+  });
+
   it("does not inject a second copy where a live content script answers", async () => {
     const access = fakeTab({ alive: true });
     expect(await attachTab(LOCAL, access)).toEqual({ status: "attached" });
@@ -64,7 +76,7 @@ describe("attachTab", () => {
 
   it("gives up on a tab that never answers (e.g. paused in the debugger)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const result = attachTab(LOCAL, fakeTab({ hang: true }), 2000);
+    const result = attachTab(LOCAL, fakeTab({ hang: true }), [], 2000);
     await vi.advanceTimersByTimeAsync(2000);
     expect(await result).toEqual({ status: "unavailable", error: "The tab did not answer within 2 s." });
   });

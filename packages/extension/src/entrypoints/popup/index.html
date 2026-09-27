@@ -18,7 +18,12 @@
     </dl>
     <p id="last-event" class="last-event" role="status" hidden></p>
     <p id="tab-status" class="tab-status" data-tone="muted" role="status">Checking this tab…</p>
+    <section id="site" class="site" hidden>
+      <button id="site-toggle" type="button" class="secondary"></button>
+      <p id="site-note" class="hint"></p>
+    </section>
     <button id="toggle" type="button" class="record">Record</button>
+    <button id="undo" type="button" class="secondary" hidden>Undo last gesture</button>
     <section id="progress" class="progress" hidden>
       <p id="progress-text" class="progress-text" role="status"></p>
       <div class="bar"><div id="progress-fill" class="fill"></div></div>
@@ -34,6 +39,7 @@
     </div>
     <p class="hint">Only Alt+click and text selection are recorded; plain clicks are not. Stop copies the Markdown for your agent.</p>
     <p id="shortcut" class="hint" hidden></p>
+    <p id="undo-shortcut" class="hint" hidden></p>
     <details class="settings">
       <summary>Settings</summary>
       <label>Language

@@ -18,8 +18,15 @@ const FLASH_STYLE: Record<string, string> = {
   "z-index": "2147483647",
 };
 
+/** Undo: a grey dashed outline, so "removed" never reads as "captured" (red). */
+const UNDONE_STYLE: Record<string, string> = {
+  outline: "2px dashed #5f6368",
+  background: "rgba(95, 99, 104, 0.15)",
+};
+
 /**
- * Briefly outlines `target` so the user sees what was captured (plan step 5).
+ * Briefly outlines `target` so the user sees what was captured (plan step 5), or, with
+ * `undone`, that its gesture was just removed by Undo.
  *
  * Why an overlay instead of styling `target` itself:
  * - touching the app's element could trigger its own style observers or transitions, and
@@ -29,12 +36,12 @@ const FLASH_STYLE: Record<string, string> = {
  * Every property is inline with !important: inline important declarations beat any page
  * stylesheet, so a rule like `div { display: none !important }` cannot hide or restyle it.
  */
-export function flashElement(target: Element, durationMs: number = FLASH_MS): void {
+export function flashElement(target: Element, durationMs: number = FLASH_MS, undone = false): void {
   const doc = target.ownerDocument;
   const rect = target.getBoundingClientRect();
   const overlay = doc.createElement("div");
   overlay.setAttribute(UI_ATTRIBUTE, "flash");
-  const style = { ...FLASH_STYLE, top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`, height: `${rect.height}px` };
+  const style = { ...FLASH_STYLE, ...(undone ? UNDONE_STYLE : {}), top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`, height: `${rect.height}px` };
   for (const [property, value] of Object.entries(style)) overlay.style.setProperty(property, value, "important");
   // documentElement rather than body, like the REC indicator: some SPAs replace <body>.
   doc.documentElement.append(overlay);

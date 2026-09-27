@@ -5,8 +5,16 @@
   "description": "Turn a pointcast recording into a Markdown spec for coding agents.",
   "license": "MIT",
   "type": "module",
+  "bin": {
+    "pointcast": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "scripts": {
     "start": "tsx src/index.ts",
+    "build": "tsup",
     "typecheck": "tsc --noEmit",
     "test": "vitest run src",
     "test:slow": "vitest run src/process/run.slow.test.ts"
@@ -14,11 +22,11 @@
   "dependencies": {
     "@huggingface/transformers": "^4.3.0",
     "@modelcontextprotocol/sdk": "^1.30.1",
-    "@pointcast/core": "workspace:^",
-    "@pointcast/transcribe": "workspace:^",
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@pointcast/core": "workspace:^",
+    "@pointcast/transcribe": "workspace:^",
     "@types/node": "^22",
     "tsup": "^8.5.1",
     "tsx": "^4.23.15",

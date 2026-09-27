@@ -1,9 +1,11 @@
 import { browser, type Browser } from "wxt/browser";
-import { isLocalDevUrl } from "../hosts";
 import { sendToTab, type TabCapture } from "../messages";
+import { isCapturableUrl } from "../sites";
+import { enabledSites } from "./site-scripts";
 
 /**
- * Makes sure local tabs have a live content script (D6, note 2026-09-26).
+ * Makes sure captured tabs (local dev hosts and the sites the user enabled, D8) have a live
+ * content script (D6, note 2026-09-26).
  *
  * Chrome injects manifest content scripts only into pages loaded AFTER the extension was
  * installed, updated, reloaded or re-enabled. A page that was already open has either no
@@ -25,7 +27,7 @@ export const ATTACH_TIMEOUT_MS = 2_000;
 
 export interface TabInfo {
   id: number;
-  /** Only known for tabs the extension has host permissions for, i.e. local dev hosts. */
+  /** Only known for tabs the extension has host permissions (or activeTab) for. */
   url?: string | undefined;
 }
 
@@ -51,15 +53,20 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 /**
  * Attaches pointcast to one tab and says whether it is captured. Never rejects.
- * - Not a local dev host: left alone (D8).
+ * - Neither a local dev host nor an enabled site (`sites`): left alone (D8).
  * - A live content script answers the ping: nothing to do. This is the guard against a second
  *   copy in the same extension instance.
  * - Nobody answers ("Receiving end does not exist"): inject the content script, then ping
  *   again, so "attached" always means a script that really answers.
  * - Injection fails (Chrome error page, a tab closed meanwhile) or times out: "unavailable".
  */
-export async function attachTab(tab: TabInfo, access: TabAccess, timeoutMs = ATTACH_TIMEOUT_MS): Promise<TabCapture> {
-  if (!isLocalDevUrl(tab.url)) return { status: "not-local" };
+export async function attachTab(
+  tab: TabInfo,
+  access: TabAccess,
+  sites: readonly string[] = [],
+  timeoutMs = ATTACH_TIMEOUT_MS,
+): Promise<TabCapture> {
+  if (!isCapturableUrl(tab.url, sites)) return { status: "not-local" };
   const attach = async (): Promise<TabCapture> => {
     const alive = await access.ping(tab.id).then(
       () => true,
@@ -80,7 +87,7 @@ export async function attachTab(tab: TabInfo, access: TabAccess, timeoutMs = ATT
 
 export interface TabAttacher {
   /** attachTab, but a tab already being attached gets the pending result instead of a new attach. */
-  attach(tab: TabInfo): Promise<TabCapture>;
+  attach(tab: TabInfo, sites?: readonly string[]): Promise<TabCapture>;
 }
 
 /**
@@ -91,10 +98,10 @@ export interface TabAttacher {
 export function createTabAttacher(access: TabAccess, timeoutMs = ATTACH_TIMEOUT_MS): TabAttacher {
   const pending = new Map<number, Promise<TabCapture>>();
   return {
-    attach(tab) {
+    attach(tab, sites = []) {
       const current = pending.get(tab.id);
       if (current) return current;
-      const result = attachTab(tab, access, timeoutMs).finally(() => pending.delete(tab.id));
+      const result = attachTab(tab, access, sites, timeoutMs).finally(() => pending.delete(tab.id));
       pending.set(tab.id, result);
       return result;
     },
@@ -124,14 +131,14 @@ export async function attachToTab(tabId: number): Promise<TabCapture> {
   } catch (error) {
     return { status: "unavailable", error: errorMessage(error) };
   }
-  return attacher.attach({ id: tabId, url: tab.url });
+  return attacher.attach({ id: tabId, url: tab.url }, await enabledSites().catch(() => []));
 }
 
 /**
- * Attaches pointcast to every open tab on a local dev host, in parallel. Never rejects: a tab
- * that cannot be attached is logged and skipped, it never fails a recording. Tabs on other
- * hosts are never touched (D8); discarded tabs have no page to script and get the manifest
- * script when they load again.
+ * Attaches pointcast to every open tab on a local dev host or an enabled site, in parallel.
+ * Never rejects: a tab that cannot be attached is logged and skipped, it never fails a
+ * recording. Other tabs are never touched (D8); discarded tabs have no page to script and get
+ * the manifest (or registered) script when they load again.
  */
 export async function attachToOpenTabs(): Promise<TabCapture[]> {
   let tabs: Browser.tabs.Tab[];
@@ -141,10 +148,11 @@ export async function attachToOpenTabs(): Promise<TabCapture[]> {
     console.warn("[pointcast] could not list the open tabs", error);
     return [];
   }
-  const local = tabs.filter((tab) => tab.id !== undefined && !tab.discarded && isLocalDevUrl(tab.url));
+  const sites = await enabledSites().catch(() => []);
+  const captured = tabs.filter((tab) => tab.id !== undefined && !tab.discarded && isCapturableUrl(tab.url, sites));
   return Promise.all(
-    local.map(async (tab) => {
-      const result = await attacher.attach({ id: tab.id as number, url: tab.url });
+    captured.map(async (tab) => {
+      const result = await attacher.attach({ id: tab.id as number, url: tab.url }, sites);
       if (result.status === "unavailable") console.warn(`[pointcast] not capturing ${tab.url}: ${result.error}`);
       return result;
     }),

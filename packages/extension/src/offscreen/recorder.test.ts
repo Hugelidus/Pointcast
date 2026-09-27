@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CapturedEventDraft } from "@pointcast/core";
-import type { ProcessingOptions, RecorderStopResult } from "../messages";
+import type { ProcessingOptions, RecorderStopResult, RecorderUndoResult } from "../messages";
 import type { ProcessingJob } from "./session-processor";
 
 const T0 = 1_790_000_000_000;
@@ -73,6 +73,34 @@ describe("Recorder capture", () => {
       { to: "background", type: "event-count", count: 1, lastEvent: "button «Export» · Alt+click" },
       { to: "background", type: "event-count", count: 2, lastEvent: "button «Export» · click" },
     ]);
+  });
+});
+
+describe("Recorder undo", () => {
+  const undo = (recorder: InstanceType<typeof Recorder>) =>
+    recorder.handle({ to: "offscreen", type: "recorder-undo" }) as Promise<RecorderUndoResult>;
+
+  it("removes the last event and says what is last now; the session keeps the rest", async () => {
+    audio.decodeRecording.mockResolvedValue(new Float32Array(16_000));
+    const { recorder, jobs } = await recordOneEvent();
+    await recorder.handle({ to: "offscreen", type: "capture-event", draft: { ...draft, gesture: "select", selection: { text: "Orders" } } });
+
+    expect(await undo(recorder)).toEqual({
+      undone: { id: "e2", summary: "button «Orders» · selection", count: 1, lastEvent: "button «Export» · Alt+click" },
+    });
+    expect(await undo(recorder)).toEqual({
+      undone: { id: "e1", summary: "button «Export» · Alt+click", count: 0, lastEvent: null },
+    });
+    expect(await undo(recorder)).toEqual({ undone: null });
+
+    await recorder.handle({ to: "offscreen", type: "capture-event", draft });
+    await stop(recorder);
+    expect(jobs[0]?.events.map((event) => event.id)).toEqual(["e1"]);
+  });
+
+  it("has nothing to undo when not recording", async () => {
+    const { recorder } = newRecorder();
+    expect(await undo(recorder)).toEqual({ undone: null });
   });
 });
 

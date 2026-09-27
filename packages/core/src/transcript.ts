@@ -3,6 +3,7 @@ import type { Placement } from "./fuse";
 import { escapeLineStart, escapeMarkdown } from "./markdown";
 import { renderMarker } from "./marker";
 import type { CapturedEvent, Word } from "./schema";
+import { SENTENCE_END } from "./sentences";
 import { isPunctuationOnly, splitWord, usesLeadingSpaces } from "./word-text";
 
 export interface TranscriptOptions {
@@ -127,9 +128,6 @@ function buildSlots(
   );
 }
 
-/** Sentence end: ".", "!", "?" or "…", optionally followed by closing quotes or brackets. */
-const SENTENCE_END = /[.!?…]["'»”’)\]]*$/u;
-
 /**
  * Where to put the "— /path —" line announcing a new URL before `slot`.
  * A standalone line gets it right above itself. For an inline marker we look back, but never
@@ -156,7 +154,7 @@ function separatorPosition(
 }
 
 /** One word token, with its inline marker after the word and before its punctuation. */
-function renderWord(word: Word, spaced: boolean, marker: string | undefined): string {
+export function renderWord(word: Word, spaced: boolean, marker: string | undefined): string {
   const { lead, core, trailing } = splitWord(word.text);
   // Bare-word engines need a space between words, except before a punctuation-only token.
   const space = spaced ? lead : isPunctuationOnly(word.text) ? "" : " ";

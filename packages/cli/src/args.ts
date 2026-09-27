@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import type { RenderFormat } from "@pointcast/core";
 import { CliError } from "./errors";
 import type { EngineName } from "./transcribe";
 
@@ -14,7 +15,16 @@ export interface EngineChoice {
 export type CliCommand =
   | { command: "usage"; exitCode: number }
   | ({ command: "transcribe"; target: string } & EngineChoice)
-  | ({ command: "process"; target?: string; dir?: string; force: boolean; toStdout: boolean; noCopy?: boolean } & EngineChoice);
+  | ({
+      command: "process";
+      target?: string;
+      dir?: string;
+      force: boolean;
+      toStdout: boolean;
+      noCopy?: boolean;
+      format?: RenderFormat;
+    } & EngineChoice)
+  | { command: "mcp"; dir?: string };
 
 /**
  * Turns argv (without the node and script paths) into a command. Pure, so the whole command
@@ -36,6 +46,7 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
         force: { type: "boolean", default: false },
         stdout: { type: "boolean", default: false },
         "no-copy": { type: "boolean", default: false },
+        format: { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -71,6 +82,10 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
     ...(threads !== undefined ? { threads } : {}),
   };
 
+  if (values.format !== undefined && values.format !== "classic" && values.format !== "requests") {
+    throw new CliError(`Unknown --format "${values.format}": expected "classic" or "requests".`);
+  }
+
   const [command, target, ...extra] = positionals;
   if (extra.length > 0) throw new CliError(`Unexpected extra arguments: ${extra.join(" ")}`);
   switch (command) {
@@ -83,11 +98,14 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
         ...(values.dir !== undefined ? { dir: values.dir } : {}),
         force: values.force,
         toStdout: values.stdout,
-        // Only present when true, like model/language/threads/dir above: existing tests assert
-        // the full parsed object with toEqual, so an always-present field would break them.
+        // Only present when true/given, like model/language/threads/dir above: existing tests
+        // assert the full parsed object with toEqual, so an always-present field would break them.
         ...(values["no-copy"] ? { noCopy: true } : {}),
+        ...(values.format !== undefined ? { format: values.format } : {}),
         ...choice,
       };
+    case "mcp":
+      return { command, ...(values.dir !== undefined ? { dir: values.dir } : {}) };
     default:
       return { command: "usage", exitCode: 1 };
   }
@@ -110,18 +128,21 @@ export const USAGE = [
   "  process [session-dir]                 Transcribe (if needed), fuse and render session.md.",
   "                                         Default session-dir: the latest session in",
   "                                         --dir / POINTCAST_DIR / <Downloads>/pointcast.",
+  "  mcp                                    Run a stdio MCP server exposing sessions read-only",
+  "                                         (list_sessions, get_session, get_element).",
   "",
   "Options:",
   "  --engine <local|openai>  Transcription backend (default: local)",
   "  --model <id>             Model id (engine-specific; default per engine)",
   "  --language <code>        Spoken language, e.g. es, en (default: POINTCAST_LANGUAGE, else detected)",
   "  --threads <n>            ONNX thread count (local engine only)",
-  "  --dir <path>             process: folder to find the latest session in",
+  "  --dir <path>             process/mcp: folder to find sessions in",
   "  --force                  process: re-transcribe even if words.json exists",
   "  --stdout                 process: write the Markdown to stdout instead of session.md",
   "  --no-copy                process: do not copy the Markdown to the clipboard",
   "                           (copying is skipped automatically with --stdout, or when no",
   "                           clipboard tool is found)",
+  "  --format <classic|requests>  process: Markdown style passed to the renderer (default: classic)",
   "  -h, --help               Show this help",
   "",
   "Environment: POINTCAST_DIR, POINTCAST_LANGUAGE; for --engine openai: POINTCAST_API_BASE,",

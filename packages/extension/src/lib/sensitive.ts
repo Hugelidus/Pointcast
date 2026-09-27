@@ -2,6 +2,7 @@
  * Sensitivity rules (D8). Kept apart from sanitize.ts because text extraction needs them too,
  * and sanitize.ts in turn needs text extraction.
  */
+import { composedClosest } from "./dom";
 
 /** autocomplete tokens that announce secrets or payment data. */
 const SENSITIVE_AUTOCOMPLETE = /^(current-password|new-password|one-time-code|cc-.+)$/;
@@ -23,8 +24,10 @@ export function isSensitiveSelf(el: Element, options: SensitivityOptions): boole
 /**
  * True when the element is sensitive or sits inside a subtree marked sensitive.
  * Only the marker attribute propagates to descendants: a password input has no children.
+ * The marker also reaches into open shadow roots: a web component inside a marked subtree is
+ * as sensitive as a plain element there.
  */
 export function isSensitive(el: Element, options: SensitivityOptions): boolean {
   if (isSensitiveSelf(el, options)) return true;
-  return el.closest(`[${CSS.escape(options.sensitiveAttribute)}]`) !== null;
+  return composedClosest(el, `[${CSS.escape(options.sensitiveAttribute)}]`) !== null;
 }

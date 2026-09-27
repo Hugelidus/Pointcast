@@ -101,6 +101,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 button.secondary { padding: 6px; font-weight: 500; font-size: 12px; background: transparent; color: var(--fg); border: 1px solid var(--border); }
 
+/* "Enable on example.com" / "Remove example.com" for a remote site in the active tab. */
+.site { display: grid; gap: 6px; }
+
 .settings { font-size: 12px; }
 .settings summary { cursor: pointer; color: var(--muted); }
 .settings label { display: grid; gap: 4px; margin-top: 8px; }

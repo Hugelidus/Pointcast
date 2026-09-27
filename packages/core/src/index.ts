@@ -2,9 +2,14 @@ export * from "./schema";
 export * from "./constants";
 export {
   DEFAULT_DEICTICS,
+  DEICTICS_DE,
   DEICTICS_EN,
   DEICTICS_ES,
+  DEICTICS_FR,
+  DEICTICS_IT,
+  DEICTICS_PT,
   deicticSet,
+  deicticsForLanguage,
   isDeictic,
   normalizeWord,
 } from "./deictics";
@@ -21,5 +26,6 @@ export {
   DEFAULT_RENDER_OPTIONS,
   estimateTokens,
   renderMarkdown,
+  type RenderFormat,
   type RenderOptions,
 } from "./render";

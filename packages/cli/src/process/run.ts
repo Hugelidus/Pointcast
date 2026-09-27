@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { estimateTokens, fuse, renderMarkdown, type SessionFile, type WordsFile } from "@pointcast/core";
+import { estimateTokens, fuse, renderMarkdown, type RenderFormat, type SessionFile, type WordsFile } from "@pointcast/core";
 import { readAudioSamples } from "../audio/read-audio";
 import { CliError } from "../errors";
 import { createEngine, type EngineName } from "../transcribe";
@@ -20,6 +20,8 @@ export interface ProcessOptions {
   force: boolean;
   /** Write the Markdown to stdout instead of `session.md`. */
   toStdout: boolean;
+  /** `--format`: passed straight through to renderMarkdown (RenderFormat; default "classic"). */
+  format?: RenderFormat;
 }
 
 export interface ProcessResult {
@@ -53,7 +55,7 @@ export async function runProcess(options: ProcessOptions): Promise<ProcessResult
   const words = cached ?? (await transcribe(sessionDir, session, options));
   if (transcribed) await writeWordsFile(sessionDir, words);
 
-  const markdown = renderMarkdown(session, words);
+  const markdown = renderMarkdown(session, words, options.format ? { format: options.format } : {});
   // renderMarkdown runs fuse() internally (with the same defaults) to place events in the
   // transcript; it has no way to hand those placements back out, so this recomputes them —
   // cheap for a session's worth of events, and deterministic, so the counts always match what

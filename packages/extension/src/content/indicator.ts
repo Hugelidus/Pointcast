@@ -23,6 +23,7 @@ const STYLE = `
   .processing .dot { background: #fbbc04; animation: pulse 1s ease-in-out infinite alternate; }
   .done .dot { background: #34a853; }
   .error .dot { background: #ea4335; }
+  .notice .dot { background: #9aa0a6; }
   .bar { grid-column: 1 / -1; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
   .fill { height: 100%; background: #fbbc04; }
   @keyframes pulse { from { opacity: 0.4; } to { opacity: 1; } }
@@ -33,6 +34,7 @@ const CLASS_BY_KIND: Record<PillView["kind"], string> = {
   processing: "processing",
   done: "done",
   error: "error",
+  notice: "notice",
 };
 
 /**
@@ -91,29 +93,45 @@ export function createIndicator(doc: Document): Indicator {
   };
 }
 
+/** Long enough to read "Undone: button «Export» · Alt+click" while talking. */
+export const NOTICE_MS = 2500;
+
 /**
  * Keeps the pill in step with the recorder state. While a view depends on the clock (the time
  * left, or how long "✓ Copied" stays), it redraws every second; otherwise no timer runs.
+ * `notice` shows a short message instead of REC for NOTICE_MS, only while recording.
  */
 export function followWithPill(indicator: Indicator, now: () => number = Date.now): {
   update(state: RecorderState): void;
+  notice(text: string): void;
   stop(): void;
 } {
   let state: RecorderState | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let notice: { text: string; until: number } | undefined;
 
   function draw(): void {
     clearTimeout(timer);
     timer = undefined;
     if (!state) return;
-    const view = pillView(state, now());
+    let view = pillView(state, now());
+    if (notice && now() >= notice.until) notice = undefined;
+    if (notice && view?.kind === "recording") {
+      view = { kind: "notice", text: notice.text };
+      timer = setTimeout(draw, Math.max(0, notice.until - now()));
+    } else if (view && view.kind !== "recording") {
+      timer = setTimeout(draw, 1000);
+    }
     indicator.render(view);
-    if (view && view.kind !== "recording") timer = setTimeout(draw, 1000);
   }
 
   return {
     update(next) {
       state = next;
+      draw();
+    },
+    notice(text) {
+      notice = { text, until: now() + NOTICE_MS };
       draw();
     },
     stop() {

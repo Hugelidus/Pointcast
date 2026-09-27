@@ -11,12 +11,15 @@ import {
   startRecording,
   stopRecording,
   toggleRecording,
+  undoLastEvent,
 } from "../background/commands";
 import { attachToOpenTabs, attachToTab } from "../background/content-scripts";
 import { createSerialQueue } from "../background/serial";
 import { createShortcutHandler } from "../background/shortcut";
+import { syncRegisteredSiteScripts } from "../background/site-scripts";
 import { appendE2eRecord } from "../background/e2e-records";
 import { listenFor } from "../messages";
+import { TOGGLE_RECORDING_COMMAND, UNDO_EVENT_COMMAND } from "../shortcut";
 import { readState } from "../state-store";
 
 export default defineBackground(() => {
@@ -41,6 +44,8 @@ export default defineBackground(() => {
         return serially(startRecording);
       case "stop":
         return serially(stopRecording);
+      case "undo":
+        return serially(undoLastEvent);
       case "get-state":
         // Read-only, so not queued behind a long stop, but never before the repair.
         await recovered;
@@ -63,9 +68,13 @@ export default defineBackground(() => {
     }
   });
 
-  // The Record/Stop keyboard shortcut (chrome://extensions/shortcuts). Chrome wakes a stopped
-  // worker for it, so it must be registered here, in the first turn, like the listeners above.
-  const onShortcut = createShortcutHandler(() => serially(toggleRecording));
+  // The Record/Stop and Undo keyboard shortcuts (chrome://extensions/shortcuts). Chrome wakes a
+  // stopped worker for them, so they must be registered here, in the first turn, like the
+  // listeners above.
+  const onShortcut = createShortcutHandler({
+    [TOGGLE_RECORDING_COMMAND]: () => serially(toggleRecording),
+    [UNDO_EVENT_COMMAND]: () => serially(undoLastEvent),
+  });
   browser.commands.onCommand.addListener((command) => {
     void onShortcut(command);
   });
@@ -73,9 +82,19 @@ export default defineBackground(() => {
   // Install, update and reload (including every `wxt dev` rebuild): pages that were already open
   // have no live content script, because Chrome injects manifest scripts only into later page
   // loads. Attach them now, so they are captured without a reload (D6, note 2026-09-26).
+  // The registered scripts of enabled sites are re-synced too (background/site-scripts.ts), in
+  // case an update dropped them.
   browser.runtime.onInstalled.addListener(() => {
-    void attachToOpenTabs();
+    void syncRegisteredSiteScripts().then(attachToOpenTabs);
   });
+
+  // A site was enabled from the popup (or disabled there or in Chrome's "Site access" menu):
+  // register the content scripts for the new list, then attach to its open tabs so the page the
+  // user is on is captured without a reload. Handled here rather than in the popup, because
+  // Chrome's permission prompt may close the popup before its request resolves (D8 note).
+  const onSitesChanged = () => void syncRegisteredSiteScripts().then(attachToOpenTabs);
+  browser.permissions.onAdded.addListener(onSitesChanged);
+  browser.permissions.onRemoved.addListener(onSitesChanged);
 
   browser.downloads.onChanged.addListener((delta) => {
     if (delta.state) void serially(finishSessionIfSaved);

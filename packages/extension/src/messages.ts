@@ -1,8 +1,8 @@
 /**
  * Typed message protocol between the extension contexts.
  *
- *   popup ───────── start / stop / attach-tab ─▶ service worker ── recorder-start / recorder-stop ──▶ offscreen
- *   keyboard shortcut (chrome.commands) ──────▶ service worker (same start / stop as the popup)
+ *   popup ─ start / stop / undo / attach-tab ─▶ service worker ── recorder-start / -stop / -undo ──▶ offscreen
+ *   keyboard shortcut (chrome.commands) ──────▶ service worker (same start / stop / undo as the popup)
  *   content script ─ get-state ───────────────▶ service worker ◀── event-count ───────────────────── offscreen
  *                                               service worker ◀── processing-progress / -done ──── offscreen
  *   content script ─ capture-event (draft) ───────────────────────────────────────────────────────▶ offscreen
@@ -28,10 +28,15 @@ import type { RecorderState } from "./recorder-state";
 /** Answer to a user command (popup buttons). */
 export type CommandResult = { ok: true } | { ok: false; error: string };
 
+/** Answer to Undo: `undone` is the removed gesture in one line ("button «Export» · Alt+click"). */
+export type UndoResult = { ok: true; undone: string } | { ok: false; error: string };
+
 export type BackgroundMessage =
   | { to: "background"; type: "start" }
   | { to: "background"; type: "stop" }
   | { to: "background"; type: "get-state" }
+  /** Removes the last captured gesture of the current recording. */
+  | { to: "background"; type: "undo" }
   /**
    * Sent by the offscreen document after it accepts an event. `lastEvent` is that event in one
    * short line for the popup ("button «Export» · Alt+click"), built from the sanitized event.
@@ -100,7 +105,8 @@ export type OffscreenMessage =
    * folder with the same name (two sessions started within the same second).
    */
   | { to: "offscreen"; type: "recorder-stop"; extensionVersion: string; sessionId: string; options: ProcessingOptions }
-  | { to: "offscreen"; type: "capture-event"; draft: CapturedEventDraft };
+  | { to: "offscreen"; type: "capture-event"; draft: CapturedEventDraft }
+  | { to: "offscreen"; type: "recorder-undo" };
 
 /** Sent with chrome.tabs.sendMessage to the tab's top frame (sendToTab). */
 export type ContentMessage =
@@ -123,6 +129,15 @@ export type RecorderStopResult =
   | { ok: true; sessionId: string; durationMs: number; eventCount: number }
   | { ok: false; error: string };
 
+/**
+ * The recorder removed its last event: its id and summary, and what the popup shows now (the
+ * new count and the summary of the event that is now last, null when none is left).
+ * `undone: null` when there is nothing to undo (not recording, or no event yet).
+ */
+export type RecorderUndoResult = {
+  undone: { id: string; summary: string; count: number; lastEvent: string | null } | null;
+};
+
 /** `id` is the event id assigned by the recorder ("e1", ...). Rejected when not recording. */
 export type CaptureEventResult = { accepted: true; id: string } | { accepted: false };
 
@@ -130,7 +145,7 @@ export type CaptureEventResult = { accepted: true; id: string } | { accepted: fa
 export type TabCapture =
   /** A live content script runs in the tab: it follows the recording. */
   | { status: "attached" }
-  /** Not a local dev host (a remote site, file://, chrome://...): pointcast never runs there (D8). */
+  /** Neither a local dev host nor a site the user enabled (a remote site, file://, chrome://...) (D8). */
   | { status: "not-local" }
   /** A local dev host, but no content script could be attached (e.g. an error page, a stuck tab). */
   | { status: "unavailable"; error: string };
@@ -139,6 +154,7 @@ interface ResponseByType {
   start: CommandResult;
   stop: CommandResult;
   "get-state": RecorderState;
+  undo: UndoResult;
   "event-count": null;
   "attach-tab": TabCapture;
   "processing-progress": null;
@@ -147,6 +163,7 @@ interface ResponseByType {
   "recorder-start": RecorderStartResult;
   "recorder-stop": RecorderStopResult;
   "capture-event": CaptureEventResult;
+  "recorder-undo": RecorderUndoResult;
   ping: { alive: true };
 }
 

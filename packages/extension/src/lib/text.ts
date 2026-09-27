@@ -1,4 +1,5 @@
 import { UI_ATTRIBUTE } from "@pointcast/core";
+import { composedParent } from "./dom";
 import { isSensitiveSelf, type SensitivityOptions } from "./sensitive";
 
 const ELEMENT_NODE = 1;
@@ -33,7 +34,7 @@ export function isEditingHost(el: Element): boolean {
  * Checking only the element itself would miss these, because the clicked element is the root.
  */
 export function isInsideFormValue(el: Element): boolean {
-  for (let current: Element | null = el; current !== null; current = current.parentElement) {
+  for (let current: Element | null = el; current !== null; current = composedParent(current)) {
     if (FORM_VALUE_TAGS.has(current.localName) || isEditingHost(current)) return true;
   }
   return false;

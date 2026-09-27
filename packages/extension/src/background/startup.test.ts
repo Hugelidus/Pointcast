@@ -12,6 +12,7 @@ const fake = vi.hoisted(() => {
     installed: [] as (() => void)[],
     downloads: [] as ((delta: object) => void)[],
     alarms: [] as ((alarm: { name: string }) => void)[],
+    permissions: [] as (() => void)[],
   };
   return {
     listeners,
@@ -29,10 +30,15 @@ vi.mock("wxt/browser", () => ({
     downloads: { onChanged: { addListener: (l: (delta: object) => void) => fake.listeners.downloads.push(l) } },
     commands: { onCommand: { addListener: (l: (command: string) => void) => fake.listeners.command.push(l) } },
     alarms: { onAlarm: { addListener: (l: (alarm: { name: string }) => void) => fake.listeners.alarms.push(l) } },
+    permissions: {
+      onAdded: { addListener: (l: () => void) => fake.listeners.permissions.push(l) },
+      onRemoved: { addListener: (l: () => void) => fake.listeners.permissions.push(l) },
+    },
   },
 }));
 vi.mock("../messages", () => ({ listenFor: fake.listenFor }));
 vi.mock("../state-store", () => ({ readState: async () => ({ status: "idle" }) }));
+vi.mock("./site-scripts", () => ({ syncRegisteredSiteScripts: async () => undefined }));
 vi.mock("./content-scripts", () => ({ attachToOpenTabs: async () => [], attachToTab: async () => ({ status: "attached" }) }));
 vi.mock("./commands", () => ({
   recoverInterruptedTransition: () => new Promise<void>((resolve) => (fake.finishRecovery = resolve)),
@@ -45,6 +51,7 @@ vi.mock("./commands", () => ({
   recordEventCount: async () => undefined,
   startRecording: async () => ({ ok: true }),
   stopRecording: async () => ({ ok: true }),
+  undoLastEvent: async () => ({ ok: false, error: "Nothing to undo." }),
 }));
 
 const background = (await import("../entrypoints/background")).default as unknown as { main: () => void };
@@ -58,6 +65,8 @@ describe("service worker startup", () => {
     expect(fake.listeners.installed).toHaveLength(1);
     expect(fake.listeners.downloads).toHaveLength(1);
     expect(fake.listeners.alarms).toHaveLength(1);
+    // Enabling or removing a site (optional host permissions) re-registers its content scripts.
+    expect(fake.listeners.permissions).toHaveLength(2);
 
     // The worker was woken by the shortcut while an interrupted transition is being repaired:
     // the toggle waits for the repair, as popup commands do.

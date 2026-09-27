@@ -1,7 +1,7 @@
 import { browser } from "wxt/browser";
 import { SESSIONS_FOLDER } from "@pointcast/core";
 import type { TranscriptionProgress } from "@pointcast/transcribe";
-import { sendMessage, type CommandResult, type ProcessingOptions, type ProcessingResult } from "../messages";
+import { sendMessage, type CommandResult, type ProcessingOptions, type ProcessingResult, type UndoResult } from "../messages";
 import { processingEstimateMs, transcriptionEstimateMs, type ProcessingInfo } from "../processing/progress";
 import { chosenLanguage } from "../processing/settings";
 import { learnFromRun } from "../processing/stats";
@@ -17,6 +17,7 @@ import {
   writeLastMarkdown,
   writeState,
   writeStats,
+  writeUndone,
 } from "../state-store";
 import { showBadge, showOutcomeBadge } from "./badge";
 import { attachToOpenTabs } from "./content-scripts";
@@ -431,4 +432,19 @@ export async function toggleRecording(): Promise<CommandResult> {
 export async function recordEventCount(count: number, lastEvent: string): Promise<void> {
   // Written under their own keys, so this cannot race with the status changes above.
   if ((await readState()).status === "recording") await writeCapturedEvent(count, lastEvent);
+}
+
+/**
+ * Undo (popup button and keyboard shortcut): the recorder drops the last captured gesture, the
+ * popup's count and last-event line follow, and the stored Undo tells the page that captured it
+ * to flash the element and every visible page to say what was undone (content.ts).
+ */
+export async function undoLastEvent(): Promise<UndoResult> {
+  if ((await readState()).status !== "recording") return { ok: false, error: "Undo works while recording." };
+  const answer = await sendMessage({ to: "offscreen", type: "recorder-undo" });
+  const undone = answer?.undone;
+  if (!undone) return { ok: false, error: "Nothing to undo." };
+  await writeCapturedEvent(undone.count, undone.lastEvent);
+  await writeUndone({ id: undone.id, summary: undone.summary, at: Date.now() });
+  return { ok: true, undone: undone.summary };
 }

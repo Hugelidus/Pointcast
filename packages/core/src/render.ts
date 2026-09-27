@@ -1,12 +1,25 @@
 import { renderAppendix } from "./appendix";
+import { deicticsForLanguage } from "./deictics";
 import { formatClock } from "./describe";
 import { fuse, type FuseOptions } from "./fuse";
 import { escapeMarkdown, inlineText } from "./markdown";
+import { renderRequests } from "./requests";
 import type { CapturedEvent, SessionFile, WordsFile } from "./schema";
 import { renderTranscript } from "./transcript";
 
+/**
+ * - classic:  header, transcript with inline markers, appendix per element (the Phase 1 spec).
+ * - requests: numbered change requests, one per sentence, with search hints per element.
+ * Both are kept until the evaluation decides which one agents do better with.
+ */
+export type RenderFormat = "classic" | "requests";
+
 export interface RenderOptions {
-  /** Passed to fuse(); missing fields use DEFAULT_FUSE_OPTIONS. */
+  format: RenderFormat;
+  /**
+   * Passed to fuse(); missing fields use DEFAULT_FUSE_OPTIONS, except `deictics`, which
+   * defaults to the transcript language's list (deicticsForLanguage).
+   */
   fuse: Partial<FuseOptions>;
   /** Target length of one element's part of an inline marker (D5: ~80 chars). */
   markerBudget: number;
@@ -14,11 +27,12 @@ export interface RenderOptions {
   htmlBudget: number;
   /** Maximum length of each selected text in the appendix. */
   selectionBudget: number;
-  /** A gap between words at least this long starts a new transcript paragraph. */
+  /** A gap between words at least this long starts a new transcript paragraph (classic) or sentence (requests). */
   paragraphPauseMs: number;
 }
 
 export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
+  format: "classic",
   fuse: {},
   markerBudget: 80,
   htmlBudget: 300,
@@ -27,9 +41,8 @@ export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
 };
 
 /**
- * The Markdown spec for a coding agent: header, transcript with inline pointing markers,
- * and an appendix with one entry per element. Pure and deterministic: the same session,
- * words and options always produce the same string.
+ * The Markdown spec for a coding agent, in `options.format` (see RenderFormat). Pure and
+ * deterministic: the same session, words and options always produce the same string.
  */
 export function renderMarkdown(
   session: SessionFile,
@@ -37,7 +50,11 @@ export function renderMarkdown(
   options: Partial<RenderOptions> = {},
 ): string {
   const opts: RenderOptions = { ...DEFAULT_RENDER_OPTIONS, ...options };
-  const { placements } = fuse(session.events, words.words, opts.fuse);
+  const fuseOptions = { deictics: deicticsForLanguage(words.language), ...opts.fuse };
+  const { placements } = fuse(session.events, words.words, fuseOptions);
+  if (opts.format === "requests") {
+    return `${renderRequests(session.events, words.words, placements, opts).join("\n\n")}\n`;
+  }
 
   const eventsById = new Map<string, CapturedEvent>(session.events.map((e) => [e.id, e]));
   // Placements come in time order; the appendix lists elements in that order too.

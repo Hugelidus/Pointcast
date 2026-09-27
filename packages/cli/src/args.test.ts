@@ -64,4 +64,18 @@ describe("parseCommandLine", () => {
     expect(parseCommandLine(["transcribe"])).toEqual({ command: "usage", exitCode: 1 });
     expect(parseCommandLine(["--help"])).toEqual({ command: "usage", exitCode: 0 });
   });
+
+  it("parses process --format", () => {
+    expect(parseCommandLine(["process", "--format", "requests"])).toMatchObject({ format: "requests" });
+    expect(parseCommandLine(["process"])).not.toHaveProperty("format");
+  });
+
+  it("rejects an unknown --format", () => {
+    expect(() => parseCommandLine(["process", "--format", "fancy"])).toThrow(/Unknown --format "fancy"/);
+  });
+
+  it("parses mcp, with and without --dir", () => {
+    expect(parseCommandLine(["mcp"])).toEqual({ command: "mcp" });
+    expect(parseCommandLine(["mcp", "--dir", "some/dir"])).toEqual({ command: "mcp", dir: "some/dir" });
+  });
 });

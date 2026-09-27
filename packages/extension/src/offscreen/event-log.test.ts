@@ -27,6 +27,18 @@ describe("EventLog", () => {
     expect(log.events.map((e) => e.id)).toEqual(["e1", "e2"]);
   });
 
+  it("removes the last event on undo, and the next event reuses its id", () => {
+    const log = new EventLog(10_000);
+    log.add(draft(11_000));
+    log.add(draft(12_000));
+    expect(log.removeLast()?.id).toBe("e2");
+    expect(log.add(draft(13_000)).id).toBe("e2");
+    expect(log.events.map((e) => e.tStart)).toEqual([1000, 3000]);
+    log.removeLast();
+    log.removeLast();
+    expect(log.removeLast()).toBeUndefined();
+  });
+
   it("clamps times before t0 to zero", () => {
     const log = new EventLog(10_000);
     expect(log.add(draft(9_800, 10_300))).toMatchObject({ tStart: 0, tEnd: 300 });

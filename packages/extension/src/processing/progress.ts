@@ -107,7 +107,9 @@ export type PillView =
   | { kind: "recording" }
   | { kind: "processing"; text: string; fraction: number }
   | { kind: "done"; text: string }
-  | { kind: "error"; text: string };
+  | { kind: "error"; text: string }
+  /** A short message while recording, e.g. what Undo removed; drawn by followWithPill.notice. */
+  | { kind: "notice"; text: string };
 
 export function pillView(state: RecorderState, now: number): PillView | null {
   if (state.status === "recording") return { kind: "recording" };

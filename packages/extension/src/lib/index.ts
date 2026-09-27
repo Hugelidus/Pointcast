@@ -4,7 +4,10 @@
  */
 export { startCapture, type EmitCapturedEvent } from "./capture";
 export { describeElement, findSource, readablePath } from "./describe";
-export { buildSelector, type SelectorOptions, type SelectorResult } from "./selector";
+export { COMPONENT_ATTRIBUTE, COMPONENT_REQUEST_EVENT, requestComponent } from "./component-bridge";
+export { redactPersonalText } from "./personal";
+export { readStyles } from "./styles";
+export { buildComposedSelector, buildSelector, type SelectorOptions, type SelectorResult } from "./selector";
 export { isSensitive, sanitizeHtml, type SanitizeOptions } from "./sanitize";
 export { redactUrl } from "./url";
 export {

@@ -7,7 +7,10 @@ import {
   processingPanel,
   resultView,
   shortcutHint,
+  siteView,
   tabCaptureView,
+  undoShortcutHint,
+  undoView,
 } from "./view";
 
 describe("popupView", () => {
@@ -172,5 +175,38 @@ describe("resultView", () => {
     expect(resultView({ status: "idle", lastResult, error: "Could not transcribe." }, true)?.copyAgain).toBe(false);
     expect(resultView({ status: "idle", lastResult }, false)?.copyAgain).toBe(false);
     expect(resultView({ status: "recording", t0: 1, lastResult }, true)).toBeNull();
+  });
+});
+
+describe("site section", () => {
+  it("offers to enable a remote site, says Chrome will ask, and that personal data is redacted", () => {
+    const view = siteView({ host: "example.com", enabled: false });
+    expect(view?.button).toBe("Enable on example.com");
+    expect(view?.note).toContain("example.com only");
+    expect(view?.note).toContain("redacted");
+    expect(tabCaptureView({ status: "not-local" }, { status: "idle" }, "example.com").text).toBe(
+      "This tab is not captured: pointcast is off on example.com.",
+    );
+  });
+
+  it("offers to remove an enabled site, and is hidden elsewhere", () => {
+    const view = siteView({ host: "example.com", enabled: true });
+    expect(view?.button).toBe("Remove example.com");
+    expect(view?.note).toMatch(/^Enabled on example\.com\. .*redacted/);
+    expect(siteView(undefined)).toBeNull();
+  });
+});
+
+describe("undo", () => {
+  it("is shown while recording, and enabled once a gesture was captured", () => {
+    expect(undoView({ status: "idle" }, 3)).toEqual({ visible: false, enabled: false });
+    expect(undoView({ status: "recording", t0: 1 }, 0)).toEqual({ visible: true, enabled: false });
+    expect(undoView({ status: "recording", t0: 1 }, 2)).toEqual({ visible: true, enabled: true });
+  });
+
+  it("names the Undo shortcut Chrome has, and says nothing when there is none", () => {
+    expect(undoShortcutHint("Alt+Mayús+U")).toBe("Alt+Mayús+U undoes the last gesture.");
+    expect(undoShortcutHint("")).toBeNull();
+    expect(undoShortcutHint(undefined)).toBeNull();
   });
 });

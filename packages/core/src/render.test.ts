@@ -364,3 +364,31 @@ describe("estimateTokens", () => {
     expect(estimateTokens("abcde")).toBe(2);
   });
 });
+
+describe("renderMarkdown deictics by transcript language", () => {
+  it('anchors to French "ceci" when the transcript is French, and leaves it alone otherwise', () => {
+    const words = [
+      w(" Rends", 0, 400),
+      w(" ceci", 400, 800),
+      w(" plus", 800, 1100),
+      w(" grand.", 1100, 1600),
+    ];
+    const events = [click("e1", 900, element("h1", "Orders", "#title"))];
+    expect(renderMarkdown(session(events, 2000), transcript(words, "fr"))).toContain(
+      "- e1: point at 00:00, deictic «ceci»\n",
+    );
+    // Same words labelled Spanish: no French deictic, so the event falls back to a word.
+    expect(renderMarkdown(session(events, 2000), transcript(words, "es"))).not.toContain(
+      "deictic «ceci»",
+    );
+  });
+
+  it("lets an explicit fuse.deictics list win over the language", () => {
+    const words = [w(" Rends", 0, 400), w(" ceci", 400, 800), w(" grand.", 800, 1600)];
+    const events = [click("e1", 500, element("h1", "Orders", "#title"))];
+    const md = renderMarkdown(session(events, 2000), transcript(words, "fr"), {
+      fuse: { deictics: ["rends"] },
+    });
+    expect(md).toContain("deictic «Rends»");
+  });
+});

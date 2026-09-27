@@ -8,6 +8,12 @@ export interface DescribeOptions {
   sensitiveAttribute: string;
   /** Maximum length of the sanitized HTML stored per element (D5 capture budget). */
   htmlBudget: number;
+  /**
+   * Replace emails, phone/card/IBAN-like numbers and token-like strings with "[redacted]" in
+   * every captured text (text, label, hint, path, selector, html, selection). Off for the user's
+   * own local app, where exact text is the point; meant for general websites (personal.ts).
+   */
+  redactPersonalData: boolean;
 }
 
 export interface CaptureOptions extends DescribeOptions {
@@ -30,10 +36,17 @@ export interface CaptureOptions extends DescribeOptions {
   acceptUntrusted: boolean;
 }
 
+/**
+ * code-inspector-plugin's attribute ("src/App.vue:12:5:div"): a zero-config way to get source
+ * locations in Vite/webpack apps of any framework, so it is read by default too.
+ */
+export const CODE_INSPECTOR_ATTRIBUTE = "data-insp-path";
+
 export const DEFAULT_DESCRIBE_OPTIONS: DescribeOptions = {
-  sourceAttributes: DEFAULT_SOURCE_ATTRIBUTES,
+  sourceAttributes: [...DEFAULT_SOURCE_ATTRIBUTES, CODE_INSPECTOR_ATTRIBUTE],
   sensitiveAttribute: DEFAULT_SENSITIVE_ATTRIBUTE,
   htmlBudget: 2000,
+  redactPersonalData: false,
 };
 
 export const DEFAULT_CAPTURE_OPTIONS: CaptureOptions = {

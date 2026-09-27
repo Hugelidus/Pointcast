@@ -92,6 +92,12 @@ export interface ProcessingResult {
   error?: string;
   /** Worked, with something the user should know (audio problems, a language fallback, no copy). */
   warning?: string;
+  /**
+   * How resolving the code pointers against the dev server went, in one line for the popup's
+   * details ("Code pointer: 2 locations found…"). Absent when no element had a chain. Never an
+   * error: a failure only leaves the spec without `text at:` lines.
+   */
+  code?: string;
   audioMs: number;
   /**
    * Measured by the worker, for the next time estimate (processing/stats.ts). `audioMs` is the

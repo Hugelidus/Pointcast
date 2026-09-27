@@ -9,6 +9,7 @@ import {
 } from "../transcriber/client";
 import type { EngineConfig } from "../transcriber/protocol";
 import { decodeRecording } from "./audio";
+import { resolveFromDevServer } from "./dev-server";
 import { LiveTranscription } from "./live-transcription";
 import type { MicrophoneRecording } from "./microphone-recording";
 import { throttleProgress } from "../transcriber/throttle";
@@ -64,6 +65,9 @@ async function processAndPublish(
       );
     },
     copy: copyFromOffscreenDocument,
+    // The page's own dev server, with the extension's host permissions: local dev hosts and the
+    // sites the user enabled (the only pages events come from). Extension pages skip CORS there.
+    resolveCode: (session) => resolveFromDevServer(session, { fetch: globalThis.fetch.bind(globalThis) }),
   });
   return {
     ...processed,

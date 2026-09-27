@@ -118,6 +118,7 @@ const DONE: ProcessingResult = {
   language: "es",
   audioMs: 12_000,
   timings: { loadMs: 1_500, transcribeMs: 3_000, audioMs: 12_000 },
+  code: "Code pointer: 1 location found in the source the dev server serves.",
 };
 
 beforeEach(() => {
@@ -260,7 +261,7 @@ describe("finishProcessing", () => {
     expect(state()).toMatchObject({
       status: "idle",
       lastSessionId: BASE_ID,
-      lastResult: { sessionId: BASE_ID, copied: true, downloadId: 1, audioMs: 12_000 },
+      lastResult: { sessionId: BASE_ID, copied: true, downloadId: 1, audioMs: 12_000, code: DONE.code },
     });
     expect(state().error).toBeUndefined();
     expect(await readLastMarkdown()).toBe(DONE.markdown);

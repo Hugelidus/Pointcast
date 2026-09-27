@@ -3,6 +3,7 @@ import type { ProcessingOptions, ProcessingResult } from "../messages";
 import { languageName } from "../processing/settings";
 import type { TranscribeDone } from "../transcriber/protocol";
 import { samplesDurationMs, wavBlob } from "./audio";
+import type { CodeResolution } from "./dev-server";
 import type { LiveTranscription } from "./live-transcription";
 import {
   AUDIO_FILE,
@@ -34,6 +35,11 @@ export interface ProcessingJob {
 export interface ProcessorDeps {
   transcribe(samples: Float32Array, options: ProcessingOptions): Promise<TranscribeDone>;
   copy(text: string): Promise<void>;
+  /**
+   * Resolves the elements' code pointers (dev-server.ts). Runs while Whisper transcribes, so its
+   * time budget adds nothing to Stop -> clipboard unless the dev server is slower than Whisper.
+   */
+  resolveCode?(session: SessionFile): Promise<CodeResolution>;
 }
 
 export interface SessionFileBlob {
@@ -45,8 +51,9 @@ export interface SessionFileBlob {
 export type ProcessedSession = Omit<ProcessingResult, "files"> & { files: SessionFileBlob[] };
 
 /**
- * Stop → Markdown on the clipboard (D1 note 2026-09-27): transcribe, fuse and render with
- * @pointcast/core, copy, and list the files to save.
+ * Stop → Markdown on the clipboard (D1 note 2026-09-27): transcribe, resolve the code pointers
+ * (D9 note 2026-09-27, route 3), fuse and render with @pointcast/core, copy, and list the files
+ * to save.
  *
  * Nothing the user recorded is lost when a step fails. If transcription fails, session.json is
  * saved with the audio, so `pointcast process` can finish the job. If the audio cannot even be
@@ -55,12 +62,12 @@ export type ProcessedSession = Omit<ProcessingResult, "files"> & { files: Sessio
  */
 export async function processSession(job: ProcessingJob, deps: ProcessorDeps): Promise<ProcessedSession> {
   const warnings = [...job.warnings];
-  const session = (withAudio: boolean, durationMs: number) =>
+  const session = (withAudio: boolean, durationMs: number, events: readonly CapturedEvent[] = job.events) =>
     buildSessionFile({
       id: job.sessionId,
       t0: job.t0,
       durationMs,
-      events: job.events,
+      events,
       extensionVersion: job.extensionVersion,
       userAgent: job.userAgent,
       withAudio,
@@ -82,6 +89,8 @@ export async function processSession(job: ProcessingJob, deps: ProcessorDeps): P
   const { samples } = job.audio;
   const audioMs = samplesDurationMs(samples);
   const audioFile = (): SessionFileBlob => ({ fileName: AUDIO_FILE.file, blob: wavBlob(samples) });
+  // The events are final at Stop, so the code pointers resolve while the audio is transcribed.
+  const resolving = resolveCode(deps, session(false, audioMs));
 
   let done: Omit<TranscribeDone, "type">;
   try {
@@ -110,7 +119,8 @@ export async function processSession(job: ProcessingJob, deps: ProcessorDeps): P
     );
   }
   const withAudio = job.options.keepAudio || fallback !== undefined;
-  const sessionFile = session(withAudio, audioMs);
+  const code = await resolving;
+  const sessionFile = session(withAudio, audioMs, code.session.events);
   const markdown = renderMarkdown(sessionFile, words);
 
   let copied = true;
@@ -133,9 +143,20 @@ export async function processSession(job: ProcessingJob, deps: ProcessorDeps): P
     copied,
     ...(words.language ? { language: words.language } : {}),
     ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+    ...(code.note ? { code: code.note } : {}),
     audioMs,
     ...(samples.length > 0 ? { timings: { loadMs: done.loadMs, transcribeMs: done.transcribeMs, audioMs: done.audioMs ?? audioMs } } : {}),
   };
+}
+
+/** Without a resolver, or if it fails, the session stays as captured: the spec is never worse for it. */
+async function resolveCode(deps: ProcessorDeps, session: SessionFile): Promise<CodeResolution> {
+  if (!deps.resolveCode) return { session };
+  try {
+    return await deps.resolveCode(session);
+  } catch {
+    return { session };
+  }
 }
 
 function jsonFile(fileName: string, value: SessionFile | WordsFile): SessionFileBlob {

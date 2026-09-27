@@ -333,6 +333,7 @@ export async function finishProcessing(sessionId: string, result: ProcessingResu
       copied: result.copied,
       ...(pendingDownloads[0] !== undefined ? { downloadId: pendingDownloads[0] } : {}),
       audioMs: result.audioMs,
+      ...(result.code ? { code: result.code } : {}),
     },
     ...(result.error ? { error: result.error } : {}),
     ...(result.warning ? { warning: result.warning } : {}),

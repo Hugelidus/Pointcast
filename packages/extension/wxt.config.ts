@@ -61,6 +61,8 @@ export default defineConfig({
     // activeTab: when the user opens the popup, it may read the active tab's URL, so it can
     // offer "Enable on <host>" for that site; no access to any other tab or site (D8 note).
     permissions: ["storage", "offscreen", "downloads", "scripting", "notifications", "alarms", "unlimitedStorage", "activeTab"],
+    // Local hosts also let the offscreen document read the app's source from its own Vite dev
+    // server at Stop, in memory, for the code pointer's `text at:` lines (D9 note, route 3).
     host_permissions: [...LOCAL_HOST_MATCHES],
     // Any other site only when the user enables it, one host at a time, from the popup; Chrome
     // asks them first. Declared optional, so installing grants nothing beyond local hosts (D8).

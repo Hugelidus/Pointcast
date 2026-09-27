@@ -35,6 +35,24 @@
 
 4. Paste it into Claude Code, Cursor or any agent.
 
+## Pointing at the code
+
+On a dev build (React 19, Vue 3, Svelte 5), each element also carries the chain of your components that rendered it, and the line where its text is written:
+
+```markdown
+- [a] a «Sales Report» in «$45,385 · Sales this week» on `/`
+  - code: `<a>` inside `src/lib/More.svelte:18` ← `<More>` at `src/lib/ChartWidget.svelte:27` ← `<ChartWidget>` at `src/routes/utils/dashboard/Dashboard.svelte:112`
+  - text at: `src/lib/ChartWidget.svelte:27`
+```
+
+In a small evaluation this cut the tokens a coding agent spent finding the elements by more than half ([docs/eval](docs/eval/stage0-code-pointer-2026-09-27.md)). The `code:` chain comes from the page. The `text at:` line needs your source, and pointcast reads it where it is:
+
+- **Clipboard** (what Stop does): the spec you paste has the chain and, when the dev server below could be read, the `text at:` lines.
+- **Dev server** (nothing to install): at Stop, the extension reads the chain's files from your page's own **Vite** dev server (`/src/…?raw`). It takes at most 2 s, runs while your voice is transcribed, and keeps the source in memory only: just paths and line numbers reach the spec. Other dev servers (webpack, Next.js) are not supported yet: the spec keeps the chain without `text at:`, and the popup says why in one line.
+- **MCP server / Claude Code plugin**: the agent fetches the recording itself, and the lines are resolved in your local repository (`pointcast mcp`, or the [plugin](integrations/claude-code-plugin/README.md)'s `/pointcast`). `pointcast process` does the same from the CLI.
+
+Nothing is added when the text is written more than once: no line beats a wrong line. (Filing the spec as a GitHub issue, `pointcast issue`, is experimental and parked.)
+
 ## Why
 
 We tested this instead of assuming it: an evaluation on three real admin dashboards (React, Vue, Svelte) gave a coding agent the same request as plain narration, or as pointcast's spec. Pointing raised accuracy from 78 % to 89 % on identifying the right element, exactly where narration alone is ambiguous — two "Export" buttons, two identical cards, a shared `Button` component. Full numbers, failure cases and limits: [docs/eval](docs/eval/results-2026-09-27.md).
@@ -114,7 +132,7 @@ The whole loop runs from this repository (Chrome, and Node ≥ 22.12 with pnpm t
 2. **Open an app on a local host.** `pnpm playground` serves test pages on http://localhost:5500. pointcast runs on `localhost`, `127.0.0.1`, `[::1]`, `*.localhost` and `*.test`, on any port. For any other site (a staging server, a preview deployment), open the popup there and press **Enable on `<host>`**: Chrome asks for access to that host only, and on such sites text that looks like personal data (emails, phone numbers…) is redacted. **Remove `<host>`** turns it off again.
 3. **Record.** Click the pointcast icon and press **Record**. The first time, a page asks for the microphone: allow it, then press Record again. The popup says whether the current tab is captured; while recording it should read *Capturing this tab*. Talk while you **Alt+click** things (the app does not react) or select text; only those two gestures are recorded, so a plain click reaches the app exactly as if pointcast were not there. The popup shows the last element it captured. Pointed at the wrong thing? **Undo last gesture** in the popup, or **Alt+Shift+U**, removes it; the element flashes grey and the pill says what was undone. **Alt+Shift+S** starts and stops recording without opening the popup (change it in `chrome://extensions/shortcuts`).
 4. **Stop.** Press **Stop** (or Alt+Shift+S). pointcast transcribes your voice on your machine, in the browser, and puts the Markdown in the clipboard. The pill in the page corner turns from *REC* into *Processing… ~0:05* with a progress bar, then says *✓ Copied — paste it into your agent*. The toolbar icon shows *…* and then *✓*, and a notification appears when it is done. The time is an estimate from the length of the recording and the speed measured on your machine in earlier runs. The first time, the Whisper model is downloaded once (291 MB, `Xenova/whisper-base`) and kept in the browser; the popup shows the download in MB. On a desktop CPU, 12 s of speech takes about 5 s, and a minute takes about 17 s.
-5. **Paste it into your coding agent.** The popup has **Copy again** and **Show in folder**. The session is saved to `Downloads/pointcast/<session-id>/`: `session.md` (the Markdown), `words.json` (the transcript) and `session.json` (the events).
+5. **Paste it into your coding agent.** The popup has **Copy again** and **Show in folder**, and on a dev build one line on whether the code lines were found through your dev server ([Pointing at the code](#pointing-at-the-code)). The session is saved to `Downloads/pointcast/<session-id>/`: `session.md` (the Markdown), `words.json` (the transcript) and `session.json` (the events).
 
 The popup's **Settings**: the spoken **Language** (*Auto-detect* by default; when detection is unsure, pointcast uses the language of your previous session, or its best guess, and says so), **Keep audio** (also saves `audio.wav`), and **Notify when done**. When something goes wrong, the popup says what happened, and the session is still saved with its audio so the CLI can finish it.
 

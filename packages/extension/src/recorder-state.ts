@@ -28,6 +28,8 @@ export interface LastResult {
   audioMs: number;
   /** From Stop to saved. */
   processingMs: number;
+  /** ProcessingResult.code: how the code pointers resolved against the dev server, in one line. */
+  code?: string;
 }
 
 export interface RecorderState {

@@ -34,3 +34,5 @@ export const FIXTURE_WAV = path.join(REPO_ROOT, "fixtures", "audio", "es-short.w
 /** Two ports prove that the host match patterns do not pin a port (D8). */
 export const PORT_A = 5511;
 export const PORT_B = 5512;
+/** The fake Vite dev server of dev-server.spec.ts (support/fake-vite.ts), started by the test itself. */
+export const PORT_DEV_SERVER = 5513;

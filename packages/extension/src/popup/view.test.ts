@@ -168,7 +168,13 @@ describe("resultView", () => {
       copyAgain: true,
       showInFolder: 7,
       timing: "0:12 of audio processed in 0:07.",
+      code: null,
     });
+  });
+
+  it("adds one line on how the code pointers resolved against the dev server, success or not", () => {
+    const code = "Code pointer: dev server source not available (not a Vite dev server).";
+    expect(resultView({ status: "idle", lastSessionId: "s1", lastResult: { ...lastResult, code } }, true)?.code).toBe(code);
   });
 
   it("does not offer to copy a failed session's (or a missing) Markdown", () => {

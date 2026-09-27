@@ -55,6 +55,7 @@ const progressFillEl = byId("progress-fill");
 const progressDetailEl = byId("progress-detail");
 const resultEl = byId("result");
 const resultTimingEl = byId("result-timing");
+const resultCodeEl = byId("result-code");
 const copyAgainEl = byId<HTMLButtonElement>("copy-again");
 const showFolderEl = byId<HTMLButtonElement>("show-folder");
 const languageEl = byId<HTMLSelectElement>("language");
@@ -106,12 +107,15 @@ function renderClock(): void {
 
 function renderResult(): void {
   const view = resultView(state, lastMarkdown !== undefined);
-  resultEl.hidden = view === null || (!view.copyAgain && view.showInFolder === undefined && view.timing === null);
+  resultEl.hidden =
+    view === null || (!view.copyAgain && view.showInFolder === undefined && view.timing === null && view.code === null);
   if (!view) return;
   copyAgainEl.hidden = !view.copyAgain;
   showFolderEl.hidden = view.showInFolder === undefined;
   resultTimingEl.hidden = view.timing === null;
   resultTimingEl.textContent = view.timing ?? "";
+  resultCodeEl.hidden = view.code === null;
+  resultCodeEl.textContent = view.code ?? "";
 }
 
 function render(): void {

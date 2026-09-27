@@ -79,6 +79,45 @@ describe("processSession", () => {
     expect(await json<WordsFile>(result.files, "words.json")).toEqual(WORDS);
   });
 
+  it("resolves the code pointers while transcribing: `text at:` in the spec and session.json, one line for the popup", async () => {
+    const d = deps();
+    let transcribeStarted = false;
+    d.transcribe = vi.fn(async () => {
+      transcribeStarted = true;
+      return { type: "done" as const, words: WORDS, loadMs: 0, transcribeMs: 1 };
+    });
+    const withChain: CapturedEvent = {
+      ...event,
+      element: { ...event.element, renderedBy: [{ component: "OrdersTable", file: "src/pages/Orders.svelte", line: 12 }] },
+    };
+    const resolveCode = vi.fn(async (session: SessionFile) => {
+      // Started before Whisper: the events are final at Stop.
+      expect(transcribeStarted).toBe(false);
+      const [first] = session.events;
+      if (!first) throw new Error("no event");
+      const resolved = { ...first, element: { ...first.element, resolved: [{ kind: "text" as const, file: "src/pages/Orders.svelte", line: 14, via: "dev-server" as const }] } };
+      return { session: { ...session, events: [resolved] }, note: "Code pointer: 1 location found in the source the dev server serves." };
+    });
+    const result = await processSession(job({ events: [withChain] }), { ...d, resolveCode });
+
+    expect(result.markdown).toContain("  - text at: `src/pages/Orders.svelte:14`");
+    expect(result.code).toBe("Code pointer: 1 location found in the source the dev server serves.");
+    const session = await json<SessionFile>(result.files, "session.json");
+    expect(session.events[0]?.element.resolved).toEqual([{ kind: "text", file: "src/pages/Orders.svelte", line: 14, via: "dev-server" }]);
+  });
+
+  it("renders the spec as captured when resolving the code pointers fails", async () => {
+    const plain = await processSession(job(), deps());
+    const failing = await processSession(job(), {
+      ...deps(),
+      resolveCode: async () => {
+        throw new Error("bug");
+      },
+    });
+    expect(failing.markdown).toBe(plain.markdown);
+    expect(failing.code).toBeUndefined();
+  });
+
   it("adds audio.wav when the user keeps the audio", async () => {
     const result = await processSession(job({ options: { keepAudio: true, deadline: 0 } }), deps());
     expect(names(result.files)).toEqual(["session.md", "words.json", "session.json", "audio.wav"]);

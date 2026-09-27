@@ -55,6 +55,8 @@ export interface ResultView {
   showInFolder?: number;
   /** "0:12 of audio processed in 0:06." */
   timing: string | null;
+  /** How the code pointers resolved against the dev server; null when no element had a chain. */
+  code: string | null;
 }
 
 export function resultView(state: RecorderState, hasMarkdown: boolean): ResultView | null {
@@ -64,6 +66,7 @@ export function resultView(state: RecorderState, hasMarkdown: boolean): ResultVi
     copyAgain: hasMarkdown && !state.error,
     ...(result.downloadId !== undefined ? { showInFolder: result.downloadId } : {}),
     timing: result.audioMs > 0 ? `${formatDuration(result.audioMs)} of audio processed in ${formatDuration(result.processingMs)}.` : null,
+    code: result.code ?? null,
   };
 }
 

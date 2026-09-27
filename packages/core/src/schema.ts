@@ -113,7 +113,8 @@ export interface CodeFrame {
 export interface ResolvedLocation {
   /**
    * "text": the element's literal (text, label or href) appears exactly once in this file of the
-   * chain; "data": the literal lives in a data file imported by a chain file.
+   * chain, or (when the chain's files have nothing) in the file defining one of its components;
+   * "data": the literal lives in a data file imported by one of those files.
    */
   kind: "text" | "data";
   /** Project-relative path. */

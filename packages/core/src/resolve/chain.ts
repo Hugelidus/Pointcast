@@ -26,7 +26,7 @@ export interface ChainFrame {
 export const MAX_CHAIN_FRAMES = 3;
 
 /** Library and generated code: never a place the agent should edit. */
-const NOT_APP_CODE = /(^|\/)(node_modules|\.vite|\.svelte-kit)\//;
+export const NOT_APP_CODE =/(^|\/)(node_modules|\.vite|\.svelte-kit)\//;
 
 /**
  * `renderedBy` normalized, innermost first:

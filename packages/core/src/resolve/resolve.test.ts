@@ -200,6 +200,249 @@ describe("resolveElement (Stage 0 rules on the eval apps)", () => {
   });
 });
 
+const lines = (...source: string[]): string => source.join("\n");
+
+/**
+ * The shape of examples/react-dashboard, with the sidebar importing its own data (the common
+ * pattern): <Sidebar /> is used in App.tsx, and Sidebar.tsx renders the Messages badge from
+ * data/nav.ts. React 19 frames name where each instance is used, so Sidebar.tsx is no chain file.
+ */
+const REACT_APP: Record<string, string> = {
+  "src/main.tsx": lines(
+    'import { createRoot } from "react-dom/client";',
+    'import { App } from "./App";',
+    "",
+    'createRoot(document.getElementById("root")!).render(<App />);',
+  ),
+  "src/App.tsx": lines(
+    'import { Sidebar } from "./components/Sidebar";',
+    'import { Dashboard } from "./pages/Dashboard";',
+    "",
+    "export function App() {",
+    '  return <div className="app-shell"><Sidebar /><Dashboard /></div>;',
+    "}",
+  ),
+  "src/components/Sidebar.tsx": lines(
+    'import { NAV_ITEMS } from "../data/nav";',
+    "",
+    "export function Sidebar() {",
+    "  return (",
+    '    <nav className="sidebar">',
+    "      {NAV_ITEMS.map((item) => (",
+    "        <a key={item.id} href={item.href}>",
+    "          <span>{item.label}</span>",
+    '          {item.badge !== undefined && <span className="badge">{item.badge}</span>}',
+    "        </a>",
+    "      ))}",
+    "    </nav>",
+    "  );",
+    "}",
+  ),
+  "src/data/nav.ts": lines(
+    "export const NAV_ITEMS = [",
+    '  { id: "dashboard", label: "Dashboard", href: "/" },',
+    '  { id: "orders", label: "Orders", href: "/orders" },',
+    '  { id: "messages", label: "Messages", href: "/messages", badge: 3 },',
+    "];",
+  ),
+  "src/pages/Dashboard.tsx": lines(
+    'import { OrdersTable } from "../components/OrdersTable";',
+    'import { StatCard } from "../components/StatCard";',
+    "",
+    "export function Dashboard() {",
+    "  return (",
+    '    <div className="page">',
+    '      <StatCard title="Revenue" reportHref="/reports/revenue" />',
+    '      <StatCard title="Orders" reportHref="/reports/orders" />',
+    "      {/* the \"Export\" button is OrdersTable's */}",
+    "      <OrdersTable />",
+    "    </div>",
+    "  );",
+    "}",
+  ),
+  "src/components/StatCard.tsx": lines(
+    "export function StatCard({ title, reportHref }: { title: string; reportHref: string }) {",
+    "  return (",
+    '    <section className="stat-card">',
+    "      <h3>{title}</h3>",
+    '      <a className="stat-link" href={reportHref}>',
+    "        View report",
+    "      </a>",
+    "    </section>",
+    "  );",
+    "}",
+  ),
+  "src/components/OrdersTable.tsx": lines(
+    "/**",
+    ' * Orders table with its own "Export" button.',
+    " */",
+    "export function OrdersTable() {",
+    '  const onExport = () => download(); // "Export" handler',
+    "  return (",
+    "    <section>",
+    '      <button type="button" id="orders-export" onClick={onExport}>',
+    "        Export",
+    "      </button>",
+    "    </section>",
+    "  );",
+    "}",
+  ),
+};
+
+/** The same sidebar in Vue (examples/vue-dashboard): the element's own component file comes from `__file`. */
+const VUE_APP: Record<string, string> = {
+  "src/App.vue": lines(
+    '<script setup lang="ts">',
+    'import Sidebar from "./components/Sidebar.vue";',
+    "</script>",
+    "",
+    "<template>",
+    '  <div class="app-shell"><Sidebar /></div>',
+    "</template>",
+  ),
+  "src/components/Sidebar.vue": lines(
+    '<script setup lang="ts">',
+    'import { NAV_ITEMS } from "../data/nav";',
+    "</script>",
+    "",
+    "<template>",
+    "  <!--",
+    '    "Messages" and its badge come from data/nav.ts: change them there.',
+    "  -->",
+    '  <nav class="sidebar">',
+    '    <a v-for="item in NAV_ITEMS" :key="item.id" :href="item.href">',
+    "      <span>{{ item.label }}</span>",
+    '      <span v-if="item.badge !== undefined" class="badge">{{ item.badge }}</span>',
+    "    </a>",
+    "  </nav>",
+    "</template>",
+  ),
+  "src/data/nav.ts": REACT_APP["src/data/nav.ts"],
+};
+
+const MESSAGES_DATA = {
+  kind: "data",
+  file: "src/data/nav.ts",
+  line: 4,
+  via: "dev-server",
+  snippet: '{ id: "messages", label: "Messages", href: "/messages", badge: 3 },',
+};
+
+/** React 19: files only, and no file for the element's own component. */
+const REACT_BADGE = el(
+  "span",
+  "3",
+  [
+    { component: "Sidebar", file: "src/App.tsx" },
+    { component: "App", file: "src/main.tsx" },
+  ],
+  { selector: 'a[href="/messages"] > span.badge', html: '<span class="badge">3</span>', component: { framework: "react", name: "Sidebar" } },
+);
+
+describe("resolveElement: the files that define the chain's components (rule 4)", () => {
+  it("finds a React 19 badge's data through the component that imports it (Sidebar.tsx, not a chain file)", async () => {
+    const reader = memoryReader(REACT_APP);
+    expect(await resolveElement(REACT_BADGE, reader, "dev-server")).toEqual([MESSAGES_DATA]);
+    // Sidebar.tsx was found from App.tsx's import of <Sidebar>; still no search of the project.
+    expect(reader.reads).toContain("src/components/Sidebar.tsx");
+    expect(reader.reads.every((path) => path.startsWith("src/"))).toBe(true);
+  });
+
+  it("finds the definition through an alias and an index file that re-exports it", async () => {
+    const files = {
+      ...REACT_APP,
+      "src/App.tsx": REACT_APP["src/App.tsx"].replace('"./components/Sidebar"', '"@/components"'),
+      "src/components/index.ts": lines('export { OrdersTable } from "./OrdersTable";', 'export { Sidebar } from "./Sidebar";'),
+    };
+    expect(await resolveElement(REACT_BADGE, memoryReader(files), "dev-server")).toEqual([MESSAGES_DATA]);
+  });
+
+  it("finds a Vue badge's data through the element's own component file, past a comment quoting its text", async () => {
+    const messages = el("a", "Messages 3", [{ component: "Sidebar", file: "src/App.vue" }], {
+      html: '<a href="/messages" class="nav-item"><span>Messages</span><span class="badge">3</span></a>',
+      component: { framework: "vue", name: "Sidebar", file: "src/components/Sidebar.vue" },
+    });
+    // Read as code, the comment's "Messages" would be the only hit, at Sidebar.vue:7.
+    expect(await resolveElement(messages, memoryReader(VUE_APP), "dev-server")).toEqual([MESSAGES_DATA]);
+  });
+
+  it("ignores comments: one in a chain file does not steal the match, one in the definition does not duplicate it", async () => {
+    const exportButton = el(
+      "button",
+      "Export",
+      [
+        { component: "OrdersTable", file: "src/pages/Dashboard.tsx" },
+        { component: "Dashboard", file: "src/App.tsx" },
+        { component: "App", file: "src/main.tsx" },
+      ],
+      { html: '<button type="button" id="orders-export">Export</button>', component: { framework: "react", name: "OrdersTable" } },
+    );
+    // As code, the JSX comment in Dashboard.tsx:9 would be the chain's only "Export", and the JSDoc
+    // and the line comment in OrdersTable.tsx would make its button look written three times.
+    expect(await resolveElement(exportButton, memoryReader(REACT_APP), "repo")).toEqual([
+      {
+        kind: "text",
+        file: "src/components/OrdersTable.tsx",
+        line: 9,
+        via: "repo",
+        snippet: '<button type="button" id="orders-export" onClick={onExport}> Export </button>',
+      },
+    ]);
+  });
+
+  it("keeps what the chain's files already give: definitions are read only when they gave nothing", async () => {
+    const viewReport = el(
+      "a",
+      "View report",
+      [
+        { component: "StatCard", file: "src/pages/Dashboard.tsx" },
+        { component: "Dashboard", file: "src/App.tsx" },
+        { component: "App", file: "src/main.tsx" },
+      ],
+      { html: '<a class="stat-link" href="/reports/revenue">View report</a>', component: { framework: "react", name: "StatCard" } },
+    );
+    const reader = memoryReader(REACT_APP);
+    // The instance's href (Stage 0's rule 3), not the shared StatCard.tsx that writes the text once.
+    expect(await resolveElement(viewReport, reader, "repo")).toEqual([
+      { kind: "text", file: "src/pages/Dashboard.tsx", line: 7, via: "repo", snippet: '<StatCard title="Revenue" reportHref="/reports/revenue" />' },
+    ]);
+    expect(reader.reads).not.toContain("src/components/StatCard.tsx");
+  });
+
+  it("says nothing when two definition files write the literal", async () => {
+    // Vue slot content: <ReportLink> is written in Dashboard.vue inside <Panel>, whose template puts
+    // it in a <Card>. Neither ReportLink.vue (the element's own component) nor Card.vue is a chain file.
+    const files = {
+      "src/pages/Dashboard.vue": lines(
+        "<script setup>",
+        'import Panel from "../components/Panel.vue";',
+        'import ReportLink from "../components/ReportLink.vue";',
+        "</script>",
+        "<template><Panel><ReportLink /></Panel></template>",
+      ),
+      "src/components/Panel.vue": lines("<script setup>", 'import Card from "./Card.vue";', "</script>", "<template><Card><slot /></Card></template>"),
+      "src/components/Card.vue": lines("<template>", '  <section><slot /><a class="more">View report</a></section>', "</template>"),
+      "src/components/ReportLink.vue": lines("<template>", '  <a class="stat-link">View report</a>', "</template>"),
+    };
+    const link = el(
+      "a",
+      "View report",
+      [
+        { component: "ReportLink", file: "src/pages/Dashboard.vue" },
+        { component: "Card", file: "src/components/Panel.vue" },
+        { component: "Panel", file: "src/pages/Dashboard.vue" },
+      ],
+      { component: { framework: "vue", name: "ReportLink", file: "src/components/ReportLink.vue" } },
+    );
+    expect(await resolveElement(link, memoryReader(files), "repo")).toEqual([]);
+    // Written in only one of them, it is found there.
+    const once = { ...files, "src/components/Card.vue": lines("<template>", "  <section><slot /></section>", "</template>") };
+    expect(await resolveElement(link, memoryReader(once), "repo")).toEqual([
+      { kind: "text", file: "src/components/ReportLink.vue", line: 2, via: "repo", snippet: '<a class="stat-link">View report</a>' },
+    ]);
+  });
+});
+
 describe("resolveSession and projectMatch", () => {
   it("fills resolved on a copy of the session and leaves the input untouched", async () => {
     const input = session([SALES_REPORT, USERS, el("h1", "Dashboard", undefined)]);

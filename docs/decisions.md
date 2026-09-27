@@ -333,6 +333,33 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 
   That is why the shared mark needs evidence and is never inferred from where the text is. The next evaluation compares `code-first` with `dom-first` on the same sessions and harness as Stage 0, and its result decides the default. Until then the default is `code-first`.
 
+*Note 2026-09-27 (resolver: the files that define the chain's components; comments are not code).* Found while building `examples/react-dashboard` and `examples/vue-dashboard`.
+- **The gap.** Lookup rule 1 searches only the chain files, and a chain frame is where an instance is *used*. In the most common app shape, the component that renders the element imports its own data: `<Sidebar />` is used in `App.tsx`, and `Sidebar.tsx` imports `NAV_ITEMS` from `data/nav.ts` and renders the «Messages 3» badge. React 19 and Vue frames have no line for the element's own tag, so `Sidebar.tsx` is not a chain file, `data/nav.ts` was never reached, and the spec had no `data at:`. The example had to lift `NAV_ITEMS` into `App.tsx` to work around it. Stage 0's apps did not show the gap: in their chains, the data was imported by a chain file (`app-sidebar.tsx` for the Chats badge).
+- **Rule 4 (new).** When rules 1–3 find nothing on the chain files, and no literal was written twice there, they run once more over the chain files **plus the files that define the chain's components**. The one-hop data rule then also applies from those files. What counts as a definition file:
+  - the element's own component file, first, when dev data gives it (`ElementInfo.component.file`: Vue's `__file`, Svelte's loc, React up to 18);
+  - then, for each frame that names a component, the file that the frame's own file imports it from. That covers relative imports and the `@/`, `~/` and `$lib` aliases; default and named imports, `as` included; `.tsx`, `.ts`, `.jsx`, `.js`, `.vue` and `.svelte` files; index files, through one re-export (`$lib`'s `export { default as More } from './More.svelte'`);
+  - a Vue or Svelte component imported under another name is matched by its file name (vuestic's `import RevenueUpdates from './cards/RevenueReport.vue'`).
+
+  The uniqueness rule is unchanged. A literal written twice across that scope (e.g. in two definition files) gives nothing. A hit in a definition file is `text at:`, and one in a data module it imports is `data at:`.
+- **A second pass, not one bigger scope.** Both were tried. One merged scope moves answers that Stage 0 validated. The React example's «View report» link would go from its instance's `reportHref` (`pages/Dashboard.tsx:11`, rule 3) to the shared `StatCard.tsx`, which writes the text once, because rule 1 comes first. That is the shared-component error Stage 0 was about. A merged scope can also silence a Stage 0 location when a definition repeats the literal. It also reads definitions for every element, which an existing test rules out. As a fallback pass, every Stage 0 answer stays exactly as it was by construction, and definitions are read only when the chain alone had nothing.
+- **Comments are not code.** The search now skips comments: `<!-- -->` in templates, and `//` and `/* */` in scripts (JSX's `{/* */}` too). The stripping is line-based, with no parser. `//` and `/*` count only at a line start or after whitespace, `{` or `;`, so `https://` and `'/*'` stay code. Without this, a comment that quotes the text can be the only hit, which gives a wrong line. It can also make the real line look written twice, which gives silence: the example's `OrdersTable.tsx` has a JSDoc naming its "Export" button, and a JSX comment can name it in the parent. Commented-out imports are no longer followed either. Known limit: a comment marker inside a string, after whitespace (`" //"`), hides the rest of that line from the search (for `/*`, up to the next `*/`).
+- **Checked.**
+  - With Stage 0's chains, the 15 lookups on the three evaluation apps are unchanged (11 locations, 4 silent). So are the product-shaped React 19 and Vue chains of the Chats badge, «Download» and «Employees».
+  - On scratch copies of both examples restructured to the natural pattern (the sidebar imports its data):
+    - the badge and the «Messages 3» link get `data at: src/data/nav.ts:16` (React) and `:18` (Vue);
+    - «View report» keeps its instance's line;
+    - the Orders «Export» button now gets `text at:` its line in `OrdersTable.tsx` / `.vue`. Before, it got nothing, because only the file where the `OrdersTable` instance is used was searched.
+  - Unit tests (`resolve.test.ts`) cover:
+    - React 19 and Vue fixtures of that pattern;
+    - an alias plus an index re-export;
+    - comments that would steal or duplicate a match;
+    - two definition files writing the literal (silence);
+    - the chain's own answer winning over a definition.
+- **Not covered.** These add nothing:
+  - `export *` barrels (the barrel itself is searched, not what it re-exports);
+  - a component declared in the file that uses it, or registered globally;
+  - a React `displayName` that matches no import (`ForwardRef(Button)`).
+
 ## D10. Tooling and conventions
 
 - TypeScript everywhere; pnpm workspaces; WXT for the extension (manifest generation, auto-reload, store packaging); Vitest for tests.

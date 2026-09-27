@@ -31,6 +31,9 @@ declare namespace chrome {
     }
     function getAll(): Promise<Command[]>;
   }
+  namespace permissions {
+    function request(permissions: { origins?: string[] }): Promise<boolean>;
+  }
   namespace runtime {
     function sendMessage(message: unknown): Promise<unknown>;
     function reload(): void;

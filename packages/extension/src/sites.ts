@@ -8,6 +8,14 @@ import { isLocalDevUrl, LOCAL_HOST_MATCHES } from "./hosts";
  * with what Chrome lets the extension do (the user can also revoke a site in Chrome's own UI).
  */
 
+// The manifest's optional_host_permissions: every http(s) site, granted one host at a time.
+// One pattern with the "*" scheme, because Chrome grants a request only when a SINGLE declared
+// pattern contains it: "*://example.com/*" (what sitePattern asks for) fits in "*://*/*" but in
+// neither "http://*/*" nor "https://*/*". With those two, Chrome refused every request with
+// "Only permissions specified in the manifest may be requested" (found by
+// e2e/enabled-site.spec.ts; D8 note 2026-09-27).
+export const OPTIONAL_SITE_MATCHES: readonly string[] = ["*://*/*"];
+
 /**
  * The match pattern pointcast asks for to enable the site of `url`: "*://example.com/*" (http
  * and https, any port, that host only, no subdomains). Undefined when the page is not a site

@@ -1,11 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { LOCAL_HOST_MATCHES } from "./hosts";
-import { enabledSiteFor, enabledSitePatterns, isCapturableUrl, patternHost, sitePattern } from "./sites";
+import { enabledSiteFor, enabledSitePatterns, isCapturableUrl, OPTIONAL_SITE_MATCHES, patternHost, sitePattern } from "./sites";
 
 describe("sitePattern", () => {
   it("asks for one host, both schemes, any port", () => {
     expect(sitePattern("https://app.example.com:8443/orders?id=1")).toBe("*://app.example.com/*");
     expect(sitePattern("http://example.com/")).toBe("*://example.com/*");
+  });
+
+  it("asks for a pattern the manifest declares, or Chrome refuses the request", () => {
+    // Chrome's rule: ONE declared optional pattern must contain the requested one. The "*"
+    // scheme means http and https, so "*://host/*" fits in "*://*/*" but not in "http://*/*".
+    const contains = (declared: string, requested: string): boolean => {
+      const [ds, dh] = /^([^:]+):\/\/([^/]+)\//.exec(declared)?.slice(1) ?? [];
+      const [rs, rh] = /^([^:]+):\/\/([^/]+)\//.exec(requested)?.slice(1) ?? [];
+      return (ds === rs || ds === "*") && (dh === "*" || dh === rh);
+    };
+    for (const url of ["https://app.example.com:8443/orders", "http://staging.internal/", "http://10.0.0.5:3000/"]) {
+      const pattern = sitePattern(url) ?? "";
+      expect(OPTIONAL_SITE_MATCHES.some((declared) => contains(declared, pattern)), pattern).toBe(true);
+    }
+    // The manifest before the fix: each scheme declared on its own, so the request was refused.
+    expect(["http://*/*", "https://*/*"].some((declared) => contains(declared, "*://example.com/*"))).toBe(false);
   });
 
   it("offers nothing for local dev hosts (always on) or pages that cannot be enabled", () => {

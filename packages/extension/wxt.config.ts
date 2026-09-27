@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "wxt";
 import { LOCAL_HOST_MATCHES } from "./src/hosts";
+import { OPTIONAL_SITE_MATCHES } from "./src/sites";
 import { SUGGESTED_TOGGLE_SHORTCUT, SUGGESTED_UNDO_SHORTCUT, TOGGLE_RECORDING_COMMAND, UNDO_EVENT_COMMAND } from "./src/shortcut";
 
 /**
@@ -63,7 +64,7 @@ export default defineConfig({
     host_permissions: [...LOCAL_HOST_MATCHES],
     // Any other site only when the user enables it, one host at a time, from the popup; Chrome
     // asks them first. Declared optional, so installing grants nothing beyond local hosts (D8).
-    optional_host_permissions: ["http://*/*", "https://*/*"],
+    optional_host_permissions: [...OPTIONAL_SITE_MATCHES],
     action: { default_title: "pointcast" },
     // ONNX Runtime compiles WebAssembly, which extension pages refuse without 'wasm-unsafe-eval'.
     content_security_policy: {
@@ -85,6 +86,9 @@ export default defineConfig({
       },
     },
   },
+  // `pnpm zip` names the file after the product, pointcast-<version>-chrome.zip, not after the
+  // workspace package (@pointcast/extension would give "pointcastextension-…").
+  zip: { name: "pointcast" },
   // The transcription worker imports transformers.js, which loads code with dynamic import():
   // only an ES module worker can do that (Vite's default worker format is a classic script).
   vite: () => ({ worker: { format: "es", plugins: () => [dropBundledOrtWasm()] } }),

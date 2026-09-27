@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "pnpm --filter @pointcast/extension dev",
     "build": "pnpm --filter @pointcast/extension build",
+    "zip": "pnpm --filter @pointcast/extension zip",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "typecheck": "pnpm -r run typecheck",

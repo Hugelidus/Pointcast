@@ -20,7 +20,7 @@ export interface ProcessOptions {
   force: boolean;
   /** Write the Markdown to stdout instead of `session.md`. */
   toStdout: boolean;
-  /** `--format`: passed straight through to renderMarkdown (RenderFormat; default "classic"). */
+  /** `--format`: passed straight through to renderMarkdown (RenderFormat; default "requests"). */
   format?: RenderFormat;
 }
 

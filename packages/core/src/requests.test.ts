@@ -52,11 +52,11 @@ describe('renderMarkdown format "requests"', () => {
     await expect(md).toMatchFileSnapshot("__snapshots__/e2e-es.requests.md");
   });
 
-  it("keeps the classic format byte-identical (default and explicit)", async () => {
+  it("keeps the classic format byte-identical, and requests is the default", async () => {
     const s = E2E_SESSION;
     const words = E2E_WORDS;
-    await expect(renderMarkdown(s, words)).toMatchFileSnapshot("__snapshots__/e2e-es.classic.md");
-    expect(renderMarkdown(s, words, { format: "classic" })).toBe(renderMarkdown(s, words));
+    await expect(renderMarkdown(s, words, { format: "classic" })).toMatchFileSnapshot("__snapshots__/e2e-es.classic.md");
+    expect(renderMarkdown(s, words)).toBe(requests(s, words));
   });
 
   it("splits sentences and adds noun ancestors, misheard names, styles and components", () => {

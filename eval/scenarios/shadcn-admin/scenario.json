@@ -61,7 +61,7 @@
       "summary": "The Recent Sales description \"You made 265 sales this month.\" reads \"Últimas ventas del mes\".",
       "topic": "ventas|sales|subtit|descripci|\\btexto?\\b",
       "files": ["src/features/dashboard/index.tsx"],
-      "target": "265|you made|carddescription|recent sales"
+      "target": "265|you made|carddescription"
     }
   ]
 }

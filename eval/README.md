@@ -93,3 +93,7 @@ This run checked the runner's flags and the grader's parsing, not the results: 4
 | P-requests | 4/5 | 62.4 k | 5.5 k | 0.132 | 9 | 64 |
 
 Both P runs lost the same change: they recolored `button.primary`, the class the Export button shares with Save, next to `#export-btn`. The spec lists `class primary` among Export's search hints. The pilot's sub-agents did not do this; `claude -p` did.
+
+## Full run (2026-09-27)
+
+36 runs, $3.42: [docs/eval/results-2026-09-27.md](../docs/eval/results-2026-09-27.md). After a manual audit of every answer, two ground-truth regular expressions were tightened (shadcn's subtitle, flowbite's Sales Report link); the results page says which and why.

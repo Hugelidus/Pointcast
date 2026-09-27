@@ -142,7 +142,7 @@ export const USAGE = [
   "  --no-copy                process: do not copy the Markdown to the clipboard",
   "                           (copying is skipped automatically with --stdout, or when no",
   "                           clipboard tool is found)",
-  "  --format <classic|requests>  process: Markdown style passed to the renderer (default: classic)",
+  "  --format <classic|requests>  process: Markdown style passed to the renderer (default: requests)",
   "  -h, --help               Show this help",
   "",
   "Environment: POINTCAST_DIR, POINTCAST_LANGUAGE; for --engine openai: POINTCAST_API_BASE,",

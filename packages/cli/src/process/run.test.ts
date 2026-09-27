@@ -38,8 +38,16 @@ describe("runProcess against fixtures/sessions/e2e-es (no model loaded)", () => 
     expect(result.words.engine).toBe("local:Xenova/whisper-base");
   });
 
+  // The fusion tests below read the classic format: its inline markers and appendix lines show
+  // every placement decision. The default format is "requests".
+  it("renders the requests format by default", async () => {
+    const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: true });
+
+    expect(result.markdown.startsWith("# UI change requests\n")).toBe(true);
+  });
+
   it("anchors both 'esto' markers to the right events", async () => {
-    const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false });
+    const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false, format: "classic" });
 
     // First "Esto" (word 0) carries e1 (the "Quantity" header selection).
     expect(result.markdown).toMatch(/Esto \*\[00:01 · th «Quantity» · e1\]\*/);
@@ -57,7 +65,7 @@ describe("runProcess against fixtures/sessions/e2e-es (no model loaded)", () => 
   });
 
   it("does not let the plain Delete click (e3) take the second 'esto' from a pointing gesture", async () => {
-    const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false });
+    const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false, format: "classic" });
 
     // D7 (2026-09-26): a plain click pays 500 ms extra, so e3 (inside the word, 0 ms) no longer
     // beats the points. The match is e4, the Alt+click on Delete at 8455 ms, which is also
@@ -70,7 +78,7 @@ describe("runProcess against fixtures/sessions/e2e-es (no model loaded)", () => 
   });
 
   it("never merges the other pages' events into the index.html marker: each page has its own", async () => {
-    const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false });
+    const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false, format: "classic" });
 
     // e7..e10 happen during the pause after "esto," on three other pages. Each page gets a URL
     // separator and a line of its own after the index.html marker, in time order.
@@ -87,7 +95,7 @@ describe("runProcess against fixtures/sessions/e2e-es (no model loaded)", () => 
   });
 
   it("lists Export with its source in the appendix", async () => {
-    const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false });
+    const result = await runProcess({ sessionDir, engine: "local", force: false, toStdout: false, format: "classic" });
 
     expect(result.markdown).toMatch(/### e2 · button «Export»/);
     expect(result.markdown).toContain("source: `src/components/Toolbar.tsx:8` (ancestor +1)");

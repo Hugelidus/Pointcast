@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_DESCRIBE_OPTIONS } from "./options";
 import { readRange } from "./selection";
 
@@ -66,6 +66,39 @@ describe("readRange privacy (D8)", () => {
     fixture('<textarea id="t">typed-secret</textarea>');
     const textarea = document.getElementById("t") as HTMLTextAreaElement;
     const range = selectAcross(textNode(textarea), 0, textNode(textarea), 6);
+    expect(readRange(range, options).text).toBe("");
+  });
+});
+
+describe("readRange under display: contents", () => {
+  // Chrome's checkVisibility() is false for an element without a box: display none on it or an
+  // ancestor, and display contents on the element itself. jsdom has no checkVisibility at all.
+  const hasBox = (el: Element): boolean => getComputedStyle(el).display !== "contents";
+  beforeEach(() => {
+    Element.prototype.checkVisibility = function (this: Element) {
+      for (let el: Element | null = this; el !== null; el = el.parentElement) {
+        if (getComputedStyle(el).display === "none") return false;
+      }
+      return hasBox(this);
+    };
+  });
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).checkVisibility;
+  });
+
+  // Found by the evaluation: SvelteKit wraps every app in <div style="display: contents">, and
+  // every selection on the page came back empty, so no `select` was recorded.
+  it("reads text inside a display: contents wrapper (SvelteKit's root)", () => {
+    fixture('<div style="display: contents"><main><p id="p">Sales this week</p></main></div>');
+    const p = document.getElementById("p") as Element;
+    const range = selectAcross(textNode(p), 0, textNode(p), 15);
+    expect(readRange(range, options).text).toBe("Sales this week");
+  });
+
+  it("still hides text under a display: contents element inside a hidden parent", () => {
+    fixture('<div style="display: none"><div style="display: contents"><p id="p">secret</p></div></div>');
+    const p = document.getElementById("p") as Element;
+    const range = selectAcross(textNode(p), 0, textNode(p), 6);
     expect(readRange(range, options).text).toBe("");
   });
 });

@@ -12,18 +12,26 @@
 
 1. Press **Record** in the browser extension and talk while you use your app on `localhost`.
 2. **Alt+click** or select text on whatever you're talking about.
-3. Press **Stop**. pointcast transcribes your voice locally, in the browser, and copies a compact Markdown spec where each gesture sits next to the words you said:
+3. Press **Stop**. pointcast transcribes your voice locally, in the browser, and copies a compact Markdown spec: one request per sentence you said, with the elements you pointed at while saying it:
 
 ```markdown
-This *[00:04 · th «Quantity» · e1]* should be sortable, and this
-*[00:09 · button «Export» · Toolbar.tsx:12 · e2]* should only export the filtered rows.
+## Request 1
 
-## Appendix
-**e1** · 00:04 · selection · anchored to «this»
-- path: `main › section#orders › table › thead › th[3]`
-- selector: `#orders-table thead th:nth-of-type(3)` (unique)
-- html: `<th>Quantity</th>`
+> This [a] should be sortable by quantity.
+
+- [a] th «Quantity» (selected) on `/index.html`
+  - in: `main › section#orders › table#orders-table › thead › tr › th[3]`
+
+## Request 2
+
+> And this [a] should only export the filtered rows.
+
+- [a] button «Export» on `/index.html`
+  - find: `#export-btn` · component `Toolbar` (react) in `src/components/Toolbar.tsx:12`
+  - in: `main › section#orders › button#export-btn`
 ```
+
+   `pointcast process --format classic` renders the older layout instead: the whole transcript with inline markers and an appendix per element, for checking a recording against its timeline. Why requests is the default: [evaluation, 2026-09-27](docs/eval/results-2026-09-27.md).
 
 4. Paste it into Claude Code, Cursor or any agent.
 
@@ -76,6 +84,7 @@ CLI, from the repository root (paths are relative to where you run it):
 ```bash
 pnpm pointcast transcribe <session-dir | file.wav> [--language es]   # writes words.json
 pnpm pointcast process [session-dir] [--language es] [--force]      # writes session.md
+pnpm pointcast process [session-dir] --format classic                # transcript + appendix layout
 pnpm -s pointcast process <session-dir> --stdout > spec.md          # -s keeps pnpm's banner out of stdout
 pnpm pointcast --help                                                # every option
 ```

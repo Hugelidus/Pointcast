@@ -8,9 +8,11 @@ import type { CapturedEvent, SessionFile, WordsFile } from "./schema";
 import { renderTranscript } from "./transcript";
 
 /**
- * - classic:  header, transcript with inline markers, appendix per element (the Phase 1 spec).
- * - requests: numbered change requests, one per sentence, with search hints per element.
- * Both are kept until the evaluation decides which one agents do better with.
+ * - requests: numbered change requests, one per sentence, with search hints per element. The
+ *   default: in the 2026-09-27 evaluation (docs/eval/results-2026-09-27.md) agents were at least
+ *   as accurate with it as with classic, with ~27 % fewer tokens, fewer turns and less time.
+ * - classic:  header, transcript with inline markers, appendix per element (the Phase 1 spec);
+ *   kept for auditing a recording against its timeline.
  */
 export type RenderFormat = "classic" | "requests";
 
@@ -32,7 +34,7 @@ export interface RenderOptions {
 }
 
 export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
-  format: "classic",
+  format: "requests",
   fuse: {},
   markerBudget: 80,
   htmlBudget: 300,

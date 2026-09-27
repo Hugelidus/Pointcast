@@ -60,7 +60,14 @@ export function truncate(text: string, max: number): string {
 export function isHidden(el: Element): boolean {
   if (el.hasAttribute("hidden")) return true;
   // checkVisibility (Chrome 105+) accounts for stylesheets; test DOMs without layout lack it.
-  return typeof el.checkVisibility === "function" && !el.checkVisibility();
+  if (typeof el.checkVisibility !== "function" || el.checkVisibility()) return false;
+  // A `display: contents` element has no box, so checkVisibility() is false although its
+  // children render: SvelteKit wraps every app in one, which hid every selection on the page.
+  // Such an element is exactly as visible as its parent.
+  if (el.ownerDocument.defaultView?.getComputedStyle(el).display === "contents") {
+    return el.parentElement !== null && isHidden(el.parentElement);
+  }
+  return true;
 }
 
 /**

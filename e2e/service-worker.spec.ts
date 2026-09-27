@@ -122,5 +122,5 @@ test("processing finishes when the service worker is stopped in the middle of it
   expect(state.error).toBeUndefined();
   expect(state.lastResult?.copied).toBe(true);
   const saved = await readSavedSession(popup, downloadsDir, state.lastSessionId as string);
-  expect(saved.markdown).toContain("# pointcast session");
+  expect(saved.markdown).toContain("# UI change requests");
 });

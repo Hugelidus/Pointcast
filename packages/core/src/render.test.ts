@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { estimateTokens, renderMarkdown } from "./render";
+import { estimateTokens, renderMarkdown, type RenderOptions } from "./render";
 import type { CapturedEvent, ElementInfo, SessionFile, Word, WordsFile } from "./schema";
+
+/** These tests cover the classic format; "requests" (the default) has requests.test.ts. */
+const renderClassic = (s: SessionFile, words: WordsFile, options: Partial<RenderOptions> = {}) =>
+  renderMarkdown(s, words, { format: "classic", ...options });
 
 function w(text: string, start: number, end: number): Word {
   return { text, start, end };
@@ -93,7 +97,7 @@ const SPANISH_EVENTS: CapturedEvent[] = [
 
 describe("renderMarkdown", () => {
   it("renders header, transcript with markers and URL separators, and a de-duplicated appendix", () => {
-    const md = renderMarkdown(session(SPANISH_EVENTS), transcript(SPANISH_WORDS));
+    const md = renderClassic(session(SPANISH_EVENTS), transcript(SPANISH_WORDS));
     expect(md).toBe(`# pointcast session 2026-09-26\\_18-30-05
 
 2026-09-26 16:30 UTC · 00:14 · 3 events · transcript: test-engine (es)
@@ -153,7 +157,7 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
       click("e2", 1700, element("th", "Quantity", "#qty")),
       click("e3", 2300, element("th", "Total", "#total")),
     ];
-    const md = renderMarkdown(session(events, 3000), transcript(words));
+    const md = renderClassic(session(events, 3000), transcript(words));
     // e1..e3 span 1100..2300 ms (1.2 s > 1 s), so the marker's clock becomes a range.
     expect(transcriptSection(md)).toBe(
       "— / —\n\n" +
@@ -169,7 +173,7 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
       click("e2", 800, element("button", "B", "#b")),
       click("e3", 3300, element("a", "C", "#c"), "http://localhost:5500/users?tab=2#top"),
     ];
-    const md = renderMarkdown(session(events, 5000), transcript(words));
+    const md = renderClassic(session(events, 5000), transcript(words));
     expect(transcriptSection(md)).toBe(
       [
         "— / —",
@@ -192,7 +196,7 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
       click("e1", 400, element("h1", "Orders", "#title")),
       click("e2", 1400, element("a", "Users", "#users"), "http://localhost:5500/users"),
     ];
-    const md = renderMarkdown(session(events, 2000), transcript(words));
+    const md = renderClassic(session(events, 2000), transcript(words));
     expect(transcriptSection(md)).toBe(
       [
         "— / —",
@@ -217,7 +221,7 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
       plain("e3", 1100, element("button", "View orders", "#view"), "http://localhost:5500/other.html"),
       plain("e4", 1200, element("button", "Reports", "#reports"), "http://localhost:5500/spa.html"),
     ];
-    const md = renderMarkdown(session(events, 2000), transcript(words));
+    const md = renderClassic(session(events, 2000), transcript(words));
     expect(transcriptSection(md)).toBe(
       [
         "— /index.html —",
@@ -251,7 +255,7 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
       },
     ];
     const words = [w(" 1.", 0, 200), w(" 2*3", 200, 400)];
-    const md = renderMarkdown(session(events, 1000), transcript(words));
+    const md = renderClassic(session(events, 1000), transcript(words));
     expect(transcriptSection(md)).toBe(
       "— /my\\_page —\n\n1\\. 2\\*3 *[00:00 · code «line one line \\_two\\_» · e1]*",
     );
@@ -267,7 +271,7 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
       html: `<p>${"word ".repeat(100).trim()}</p>`,
     });
     const words = [w(" Este", 0, 300), w(" párrafo.", 300, 800)];
-    const md = renderMarkdown(session([click("e1", 100, long)], 1000), transcript(words), {
+    const md = renderClassic(session([click("e1", 100, long)], 1000), transcript(words), {
       htmlBudget: 30,
     });
     const marker = /\*\[00:00 · p «[^»]*» · e1\]\*/.exec(md)?.[0] ?? "";
@@ -279,12 +283,12 @@ Y este *[00:08 · button «Export» · Toolbar.tsx:12 · e2]* botón solo deber�
 
   it("joins bare words from API engines with spaces", () => {
     const words = [w("Esto", 0, 200), w("es", 200, 300), w(",", 300, 300), w("todo.", 300, 600)];
-    const md = renderMarkdown(session([], 1000), transcript(words, "es"));
+    const md = renderClassic(session([], 1000), transcript(words, "es"));
     expect(transcriptSection(md)).toBe("Esto es, todo.");
   });
 
   it("renders empty inputs", () => {
-    const md = renderMarkdown(session([], 0), { schemaVersion: 1, engine: "test-engine", words: [] });
+    const md = renderClassic(session([], 0), { schemaVersion: 1, engine: "test-engine", words: [] });
     expect(md).toBe(`# pointcast session 2026-09-26\\_18-30-05
 
 2026-09-26 16:30 UTC · 00:00 · 0 events · transcript: test-engine
@@ -303,7 +307,7 @@ No elements were pointed at.
 
   it("renders events without any speech as standalone lines", () => {
     const events = [click("e1", 500, element("button", "Save", "#save"))];
-    const md = renderMarkdown(session(events, 1000), transcript([]));
+    const md = renderClassic(session(events, 1000), transcript([]));
     expect(transcriptSection(md)).toBe(
       "_No speech was transcribed._\n\n— / —\n\n*[00:00 · button «Save» · e1]*",
     );
@@ -314,8 +318,8 @@ No elements were pointed at.
     const s = session(SPANISH_EVENTS);
     const t = transcript(SPANISH_WORDS);
     const before = JSON.stringify([s, t]);
-    const first = renderMarkdown(s, t);
-    expect(renderMarkdown(s, t)).toBe(first);
+    const first = renderClassic(s, t);
+    expect(renderClassic(s, t)).toBe(first);
     expect(JSON.stringify([s, t])).toBe(before);
   });
 
@@ -331,7 +335,7 @@ No elements were pointed at.
     );
     const words = [w(" esto", 0, 300)];
     const events = [click("e1", 100, nasty)];
-    const md = renderMarkdown(session(events, 1000), transcript(words));
+    const md = renderClassic(session(events, 1000), transcript(words));
     // No unescaped "<b>" (would open real HTML) outside the fenced code block.
     const withoutFence = md.replace(/```html\n[\s\S]*?\n```/g, "");
     expect(withoutFence).not.toContain("<b>bold</b>");
@@ -350,7 +354,7 @@ No elements were pointed at.
       events.push(click(`e${i}`, i * 4000 + 100, element("button", `Item ${i}`, `#item-${i}`)));
     }
     const start = Date.now();
-    const md = renderMarkdown(session(events, 2_000_000), transcript(words));
+    const md = renderClassic(session(events, 2_000_000), transcript(words));
     const elapsedMs = Date.now() - start;
     expect(md.length).toBeGreaterThan(0);
     expect(elapsedMs).toBeLessThan(8000);
@@ -374,11 +378,11 @@ describe("renderMarkdown deictics by transcript language", () => {
       w(" grand.", 1100, 1600),
     ];
     const events = [click("e1", 900, element("h1", "Orders", "#title"))];
-    expect(renderMarkdown(session(events, 2000), transcript(words, "fr"))).toContain(
+    expect(renderClassic(session(events, 2000), transcript(words, "fr"))).toContain(
       "- e1: point at 00:00, deictic «ceci»\n",
     );
     // Same words labelled Spanish: no French deictic, so the event falls back to a word.
-    expect(renderMarkdown(session(events, 2000), transcript(words, "es"))).not.toContain(
+    expect(renderClassic(session(events, 2000), transcript(words, "es"))).not.toContain(
       "deictic «ceci»",
     );
   });
@@ -386,7 +390,7 @@ describe("renderMarkdown deictics by transcript language", () => {
   it("lets an explicit fuse.deictics list win over the language", () => {
     const words = [w(" Rends", 0, 400), w(" ceci", 400, 800), w(" grand.", 800, 1600)];
     const events = [click("e1", 500, element("h1", "Orders", "#title"))];
-    const md = renderMarkdown(session(events, 2000), transcript(words, "fr"), {
+    const md = renderClassic(session(events, 2000), transcript(words, "fr"), {
       fuse: { deictics: ["rends"] },
     });
     expect(md).toContain("deictic «Rends»");

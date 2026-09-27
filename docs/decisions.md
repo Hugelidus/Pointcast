@@ -161,6 +161,7 @@ The agent never runs `querySelector`; it greps the codebase. So each event carri
 - Selections whose common container is huge (e.g. `main`) record start and end elements plus the text instead of the container.
 - Default render budgets: inline marker ≈ 80 chars; appendix HTML ≤ 300 chars; each element appears once in the appendix even if pointed at twice.
 - The CLI prints the output size (chars and estimated tokens) on every run.
+- **Note 2026-09-27: `requests` is the default format.** On three real apps (36 `claude -p` runs, [results](eval/results-2026-09-27.md)) agents given the `requests` format were right on 43/45 changes against 41/45 with `classic`, with 27 % fewer input tokens (97 k vs 134 k per run), fewer turns (12.2 vs 15.4) and less time (30 s vs 50 s). `classic` stays available (`--format classic`) for checking a recording against its timeline. The extension, the CLI and the MCP server all render the core default.
 
 ## D6. MV3 runtime layout
 

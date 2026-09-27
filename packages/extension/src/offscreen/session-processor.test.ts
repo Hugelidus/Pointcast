@@ -66,7 +66,8 @@ describe("processSession", () => {
     const result = await processSession(job(), d);
 
     expect(names(result.files)).toEqual(["session.md", "words.json", "session.json"]);
-    expect(result.markdown).toContain("Esto *[00:01 · th «Quantity» · e1]*");
+    // The default spec format is "requests" (docs/eval/results-2026-09-27.md).
+    expect(result.markdown).toContain("> Esto [a] ordénalo.\n\n- [a] th «Quantity» on `/`");
     expect(d.copy).toHaveBeenCalledWith(result.markdown);
     expect(await result.files[0]?.blob.text()).toBe(result.markdown);
     expect(result).toMatchObject({ copied: true, language: "es", audioMs: 3_000, timings: { loadMs: 1_200, transcribeMs: 900 } });

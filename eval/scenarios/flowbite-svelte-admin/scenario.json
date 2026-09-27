@@ -21,7 +21,7 @@
   "gestures": [
     { "word": "este", "occurrence": 1, "gesture": "point", "target": "a:has-text(\"Sales Report\") >> nth=0" },
     { "word": "esta", "occurrence": 1, "gesture": "point", "target": "[role=tab]:has-text(\"Top customers\")" },
-    { "word": "esta", "occurrence": 2, "gesture": "point", "target": "div.items-center:has(:text-is(\"4,420\")) >> nth=1" },
+    { "word": "esta", "occurrence": 2, "gesture": "point", "target": "div.items-center:has(:text-is(\"4,420\")) >> nth=1 >> h5" },
     { "word": "este", "occurrence": 2, "gesture": "point", "target": "nav button:has(svg) >> nth=0" },
     { "word": "subtitulo", "occurrence": 1, "gesture": "select", "target": "text=\"Sales this week\"" }
   ],
@@ -30,9 +30,9 @@
       "id": "sales-report-link",
       "summary": "The \"Sales Report\" link of the sales chart card reads \"Ver informe completo\" (not \"Full Report\", not the shared More component).",
       "topic": "enlace|link|informe|report",
-      "files": ["src/lib/ChartWidget.svelte", "src/routes/utils/dashboard/Dashboard.svelte"],
+      "files": ["src/lib/ChartWidget.svelte"],
       "target": "sales report|more|chartwidget",
-      "wrong": "more\\.svelte|stats|full report"
+      "wrong": "more\\.svelte|stats|full report|read more"
     },
     {
       "id": "customers-tab-open",

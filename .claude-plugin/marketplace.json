@@ -1,7 +1,8 @@
 {
   "name": "pointcast",
   "owner": {
-    "name": "hugob"
+    "name": "Hugelidus",
+    "url": "https://github.com/Hugelidus"
   },
   "description": "pointcast for Claude Code: apply what you said while pointing at your web app as code changes.",
   "plugins": [

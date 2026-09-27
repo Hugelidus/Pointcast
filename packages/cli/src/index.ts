@@ -15,6 +15,7 @@ import { runProcess } from "./process/run";
 import { runMcpServer } from "./mcp/server";
 import { describeResolution } from "./resolve/local";
 import { createEngine } from "./transcribe";
+import { VERSION } from "./version";
 
 /**
  * D2: the extension only captures; this CLI does transcription, fusion and rendering.
@@ -45,6 +46,9 @@ async function main(): Promise<void> {
     case "usage":
       (command.exitCode === 0 ? console.log : console.error)(USAGE);
       process.exitCode = command.exitCode;
+      return;
+    case "version":
+      console.log(VERSION);
       return;
     case "transcribe":
       return runTranscribe(command);

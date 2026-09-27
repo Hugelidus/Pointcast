@@ -14,6 +14,7 @@ export interface EngineChoice {
 
 export type CliCommand =
   | { command: "usage"; exitCode: number }
+  | { command: "version" }
   | ({ command: "transcribe"; target: string } & EngineChoice)
   | ({
       command: "process";
@@ -68,6 +69,7 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
         "dry-run": { type: "boolean", default: false },
         open: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
+        version: { type: "boolean", short: "v", default: false },
       },
     });
   } catch (error) {
@@ -79,6 +81,7 @@ export function parseCommandLine(argv: readonly string[], env: Record<string, st
   }
   const { positionals, values } = parsed;
   if (values.help) return { command: "usage", exitCode: 0 };
+  if (values.version) return { command: "version" };
 
   const engine = values.engine;
   if (engine !== "local" && engine !== "openai") {
@@ -196,6 +199,7 @@ export const USAGE = [
   "  --open                   issue: print (and open) a prefilled github.com/…/issues/new link instead",
   "                           of creating it through the API; needs no token",
   "  -h, --help               Show this help",
+  "  -v, --version            Show the version",
   "",
   "Environment: POINTCAST_DIR, POINTCAST_LANGUAGE; for --engine openai: POINTCAST_API_BASE,",
   "POINTCAST_API_KEY (OPENAI_API_KEY is used only for api.openai.com); for issue: GITHUB_TOKEN",

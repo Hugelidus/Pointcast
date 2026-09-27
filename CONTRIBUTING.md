@@ -1,12 +1,12 @@
 # Contributing to pointcast
 
-Thanks for considering it. pointcast is early (Phase 1, see [docs/plan-phase-1.md](docs/plan-phase-1.md)) and design decisions plus their rationale live in [docs/decisions.md](docs/decisions.md) — read the relevant section before changing behavior it documents; if you disagree with a decision, open an issue or PR that edits it with a dated note, rather than quietly working around it.
+Thanks for considering it. pointcast is an early public beta (0.1; the original plan is [docs/plan-phase-1.md](docs/plan-phase-1.md)) and design decisions plus their rationale live in [docs/decisions.md](docs/decisions.md) — read the relevant section before changing behavior it documents; if you disagree with a decision, open an issue or PR that edits it with a dated note, rather than quietly working around it.
 
 ## Before you start
 
 - **Bug or small fix?** Open a PR directly.
 - **New feature or behavior change?** Open an issue first so we can agree on the approach — this project deliberately avoids speculative options and abstractions; the simplest robust version that meets the goal wins.
-- **Questions or ideas?** [Discussions](../../discussions) or an issue.
+- **Questions or ideas?** Open an [issue](https://github.com/Hugelidus/pointcast/issues).
 
 ## Setup
 

@@ -2,9 +2,11 @@
 
 **Narrate UI changes while you point. Your coding agent gets the exact elements.**
 
+[![CI](https://github.com/Hugelidus/pointcast/actions/workflows/ci.yml/badge.svg)](https://github.com/Hugelidus/pointcast/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Hugelidus/pointcast?include_prereleases&label=beta)](https://github.com/Hugelidus/pointcast/releases)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> 🎬 **Demo GIF goes here** — 25 s: record → talk + point → stop → paste into an agent. Storyboard: [docs/launch/demo-script.md](docs/launch/demo-script.md).
+> **Public beta (0.1).** Chrome on desktop, developed and tested on Windows; macOS and Linux should work but are untested. Bug reports and feedback: [issues](https://github.com/Hugelidus/pointcast/issues).
 
 ## The problem
 
@@ -19,21 +21,28 @@
 ```markdown
 ## Request 1
 
-> This [a] should be sortable by quantity.
+> This [a] should take you to the reports page.
 
-- [a] th «Quantity» (selected) on `/index.html`
-  - in: `main › section#orders › table#orders-table › thead › tr › th[3]`
+- [a] «View report» → code:
+  - used at: `src/pages/Dashboard.tsx` — `<StatCard>`
+  - text at: `src/pages/Dashboard.tsx:11` — `<StatCard title="Revenue" subtitle="Last 30 days" value="$12,340" reportHref="/reports/revenue" />`
+  - within: `<Dashboard>` in `src/App.tsx` ← `<App>` in `src/main.tsx`
+  - on screen: a «View report» in «Revenue · Last 30 days» on `/`
 
 ## Request 2
 
-> And this [a] should only export the filtered rows.
+> And this [a] button should export the order status.
 
-- [a] button «Export» on `/index.html`
-  - find: `#export-btn` · component `Toolbar` (react) in `src/components/Toolbar.tsx:12`
-  - in: `main › section#orders › button#export-btn`
+- [a] «Export» → code:
+  - used at: `src/pages/Dashboard.tsx` — `<OrdersTable>`
+  - text at: `src/components/OrdersTable.tsx:22` — `<button type="button" id="orders-export" className="btn btn-export"> Export </button>`
+  - within: `<Dashboard>` in `src/App.tsx` ← `<App>` in `src/main.tsx`
+  - on screen: button «Export» in «Orders» on `/`
 ```
 
-4. Paste it into Claude Code, Cursor or any agent.
+(From a real recording on [examples/react-dashboard](examples/react-dashboard), spoken in Spanish and translated here; selector, DOM path and styles lines trimmed. Two stat cards share the «View report» link: the spec names the Revenue one, on its own line.)
+
+4. Paste it into Claude Code, Cursor or any agent, or let Claude Code fetch it itself with the [plugin](integrations/claude-code-plugin/README.md)'s `/pointcast`.
 
 ## Pointing at the code
 
@@ -63,12 +72,12 @@ A careful, deliberately written request is still more accurate (96 %) and cheape
 
 ## How it compares
 
-|  | pointcast | [MCP Pointer](https://github.com/etsd-tech/mcp-pointer) | [react-grab](https://github.com/nikhilbadyal/react-grab) | MarkuprPlus |
+|  | pointcast | [MCP Pointer](https://github.com/etsd-tech/mcp-pointer) | [react-grab](https://github.com/aidenybai/react-grab) | MarkuprPlus |
 |---|---|---|---|---|
 | Captures | DOM element + narration | DOM element only | DOM element only | screen pixels + narration |
 | Narration | yes (local Whisper) | no | no | yes |
 | Multiple elements over time | yes, one spec per recording | one at a time | one at a time | tied to a screenshot |
-| Source location | when your dev build exposes it | — | React fiber only | — |
+| Source location | React 19, Vue 3, Svelte 5 dev builds: the instance and the line of its text | React fiber (experimental) | React fiber | — |
 | Audio leaves your machine | no (local by default) | n/a | n/a | depends on provider |
 | Works with | any framework | any | React only | any |
 
@@ -76,21 +85,34 @@ pointcast's angle: DOM-level precision **and** narration **and** many elements p
 
 ## Install
 
-**Option A — load the built extension (available now).**
+**1. The Chrome extension.** Download `pointcast-0.1.0-chrome.zip` from [Releases](https://github.com/Hugelidus/pointcast/releases) and unzip it. In Chrome, open `chrome://extensions`, turn on *Developer mode*, choose *Load unpacked* and pick the unzipped folder. (A Chrome Web Store listing comes after the beta. To build it yourself, see [Try it locally](#try-it-locally).)
 
-1. Download `pointcast-<version>-chrome.zip` (e.g. `pointcast-0.1.0-chrome.zip`) from [Releases](../../releases) (or build it yourself, see below) and unzip it.
-2. In Chrome, open `chrome://extensions`, turn on *Developer mode*, choose *Load unpacked* and pick the unzipped folder.
+pointcast runs on `localhost`, `127.0.0.1`, `[::1]`, `*.localhost` and `*.test` out of the box. For any other site (staging, a preview deployment), open the popup there and press **Enable on `<host>`** — Chrome asks for access to that host only.
 
-**Option B — Chrome Web Store listing (coming soon).** Draft listing: [docs/launch/chrome-web-store.md](docs/launch/chrome-web-store.md).
+> **Turn off Chrome's "Ask where to save each file before downloading"** (`chrome://settings/downloads`). With it on, Chrome asks where to save every file of every recording, and the sessions miss `Downloads/pointcast/`, where the plugin, the MCP server and the CLI look for them. The popup tells you when that happened.
 
-The CLI and MCP server are optional, for re-processing sessions or letting an agent fetch the latest recording itself:
+**2. Claude Code (optional).** The plugin lets Claude Code fetch your latest recording itself and apply it with `/pointcast`, resolving each element to its line in your local repository:
 
 ```bash
-npx pointcast process            # re-render the latest session after a fusion/rendering change
+claude plugin marketplace add Hugelidus/pointcast
+claude plugin install pointcast@pointcast
+```
+
+The MCP server alone, or in Cursor and Windsurf: see the [CLI's README](packages/cli/README.md#mcp-server).
+
+**3. The CLI (optional)**, with Node ≥ 22.12: re-render a session, transcribe it again, or run the MCP server yourself.
+
+```bash
+npx pointcast process            # re-render the latest session, with its code lines resolved in the current repo
 npx pointcast mcp                # MCP server: list_sessions, get_session, get_element
 ```
 
-pointcast runs on `localhost`, `127.0.0.1`, `[::1]`, `*.localhost` and `*.test` out of the box. For any other site (staging, a preview deployment), open the popup there and press **Enable on `<host>`** — Chrome asks for access to that host only.
+### Known limitations of the beta
+
+- **Chrome only**, desktop. Firefox is not supported yet.
+- **The code pointer needs a dev build** of React, Vue 3 or Svelte 5 (the component chain comes from their dev-mode data). Production builds, Angular and other frameworks get the DOM description only: selector, path, HTML, text.
+- **Code lines on the clipboard need a Vite dev server.** With webpack or Next.js the pasted spec has the component chain but no `text at:` lines; the plugin, the MCP server and `pointcast process` still resolve them in your local repository.
+- **The first recording downloads the Whisper model** (291 MB, once), so it takes longer.
 
 ## Privacy
 
@@ -106,7 +128,7 @@ Full rationale and the canary test that verifies it: [docs/decisions.md](docs/de
 
 **Does this send my voice or my app's data anywhere?** No, by default. Transcription runs in the browser with a local Whisper model (`Xenova/whisper-base`, ~291 MB, downloaded once). An optional `--engine openai` in the CLI can send audio to an OpenAI-compatible endpoint if you explicitly choose to.
 
-**Does it work with my framework?** Yes — element capture is framework-agnostic (readable path, selector, HTML). Component name and `file:line` show up when your dev build exposes them (React/Vue/Svelte dev builds today); Phase 2 adds more.
+**Does it work with my framework?** Element capture works on any page (readable path, selector, HTML, text). The code pointer (which component instance, and the line of its text or data) needs a dev build of React, Vue 3 or Svelte 5; Angular and others are on the roadmap.
 
 **What if I point at the wrong element?** Popup → **Undo last gesture**, or **Alt+Shift+U**. The element flashes grey and the pill confirms what was removed.
 
@@ -114,15 +136,16 @@ Full rationale and the canary test that verifies it: [docs/decisions.md](docs/de
 
 **How accurate is the transcription?** ~93 % word accuracy on Spanish test recordings, word timing within ~165 ms (median) of ground truth. See [docs/decisions.md § D1](docs/decisions.md#d1-transcription--whisper-via-transformersjs-locally).
 
-**Firefox?** Not yet — Phase 1 targets Chrome MV3. Contributions welcome.
+**Firefox?** Not yet — the beta targets Chrome MV3. Contributions welcome.
 
 **Is this affiliated with Anthropic, Cursor, or any agent vendor?** No. pointcast is an independent, MIT-licensed, framework-agnostic tool; it happens to be very useful with coding agents.
 
 ## Roadmap
 
-- **Phase 1** (current) — extension records audio + pointed elements, transcribes in the browser and copies the Markdown; the CLI re-processes sessions; MCP server for agents to fetch the latest recording.
-- **Phase 2** — source locations (`file:line`) from existing dev plugins, plus our own injectors where none exist.
-- **Phase 3** — Chrome Web Store listing; broader framework support; Firefox.
+- **0.1, public beta** (now) — the extension records your voice and the elements you point at, transcribes in the browser and copies a spec that leads with the code (React, Vue 3, Svelte 5 dev builds); MCP server and Claude Code plugin; CLI.
+- **Next** — code lines from more dev servers (webpack, Next.js) and frameworks (Angular); readable GitHub issues from a recording; Chrome Web Store listing; Firefox.
+
+What else is being considered, and why: [docs/ideas.md](docs/ideas.md).
 
 Design decisions and their rationale: [docs/decisions.md](docs/decisions.md).
 

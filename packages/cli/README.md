@@ -1,8 +1,12 @@
 # pointcast
 
-Turn a [pointcast](https://github.com/) recording — a microphone transcript plus the elements you
-pointed at while narrating — into a Markdown spec a coding agent can read, or serve it straight to
-one over MCP.
+Turn a [pointcast](https://github.com/Hugelidus/pointcast) recording — a microphone transcript
+plus the elements you pointed at while narrating — into a Markdown spec a coding agent can read,
+or serve it straight to one over MCP. The recordings come from the pointcast Chrome extension
+([install it from the releases](https://github.com/Hugelidus/pointcast/releases)).
+
+Public beta (0.1): feedback and bug reports are welcome in the
+[issues](https://github.com/Hugelidus/pointcast/issues).
 
 ## Install
 
@@ -11,6 +15,19 @@ No install needed — run it with `npx`:
 ```sh
 npx pointcast --help
 ```
+
+The extension already transcribes in the browser, so the CLI does not install a speech model by
+default. To transcribe on this machine (`pointcast transcribe`, `process --force`, or a recording
+the extension could not transcribe), add `@huggingface/transformers` (about 450 MB with ONNX
+Runtime):
+
+```sh
+npm install -g pointcast @huggingface/transformers
+# or, without installing:
+npx -p pointcast -p @huggingface/transformers pointcast process --force
+```
+
+`--engine openai` needs neither.
 
 ## Commands
 
@@ -22,7 +39,7 @@ pointcast transcribe <session-dir | file.wav>
                                    Write words.json from audio, on its own.
 pointcast mcp                      Run a stdio MCP server exposing sessions read-only.
 pointcast issue [session-dir] --repo owner/name
-                                   File the spec as a GitHub issue, linked to the code.
+                                   Experimental: file the spec as a GitHub issue, linked to the code.
 ```
 
 `process` writes `session.md` next to the recording and copies it to the clipboard, ready to
@@ -36,12 +53,14 @@ chain of components that rendered it. pointcast then looks the element's text up
 and adds the line that holds it to the spec:
 
 ```
-  - code: `<button>` at `src/components/ui/button.tsx:50` ← `<Button>` at `src/features/dashboard/index.tsx:38`
-  - text at: `src/features/dashboard/index.tsx:38`
+- [a] «Export» → code:
+  - used at: `src/pages/Dashboard.tsx` — `<OrdersTable>`
+  - text at: `src/components/OrdersTable.tsx:22` — `<button type="button" id="orders-export" className="btn btn-export"> Export </button>`
+  - within: `<Dashboard>` in `src/App.tsx` ← `<App>` in `src/main.tsx`
 ```
 
 In a small evaluation this more than halved the tokens a coding agent spent finding the elements
-([docs/eval](../../docs/eval/stage0-code-pointer-2026-09-27.md)). The lookup needs your source, so
+([docs/eval](https://github.com/Hugelidus/pointcast/blob/main/docs/eval/stage0-code-pointer-2026-09-27.md)). The lookup needs your source, so
 it runs where the source is:
 
 - **`pointcast process`** uses the current directory, when the recording's files are in it, or
@@ -54,7 +73,10 @@ it runs where the source is:
 Only lines that match exactly once are added; nothing is added when a match is ambiguous.
 `session.json` is never changed.
 
-## GitHub issues
+## GitHub issues (experimental)
+
+The issue body is the raw spec for now; it will be rewritten into a readable issue before this
+leaves the experimental stage.
 
 ```sh
 pointcast issue --repo owner/name --dry-run   # print the title and body
@@ -93,10 +115,10 @@ recording is probably from another project.
 ### Claude Code: plugin
 
 The plugin adds the MCP server and a `/pointcast` command that fetches the latest recording and
-applies it. See [integrations/claude-code-plugin](../../integrations/claude-code-plugin/README.md).
+applies it. See [integrations/claude-code-plugin](https://github.com/Hugelidus/pointcast/blob/main/integrations/claude-code-plugin/README.md).
 
 ```sh
-claude plugin marketplace add <owner>/<repo>   # this repository on GitHub
+claude plugin marketplace add Hugelidus/pointcast
 claude plugin install pointcast@pointcast
 ```
 

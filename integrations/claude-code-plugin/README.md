@@ -22,11 +22,11 @@ It needs Node.js 22 or later on your PATH, for `npx`.
 This repository is also a plugin marketplace. In a shell:
 
 ```sh
-claude plugin marketplace add <owner>/<repo>   # this repository on GitHub
+claude plugin marketplace add Hugelidus/pointcast
 claude plugin install pointcast@pointcast
 ```
 
-Or inside Claude Code: `/plugin marketplace add <owner>/<repo>`, then
+Or inside Claude Code: `/plugin marketplace add Hugelidus/pointcast`, then
 `/plugin install pointcast@pointcast`.
 
 To try a local checkout without installing it, start Claude Code with

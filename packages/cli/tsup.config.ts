@@ -5,9 +5,10 @@ import { defineConfig } from "tsup";
  * @pointcast/transcribe) are TS-source-only (their package.json "exports" point at src/index.ts
  * directly — fine inside this monorepo, where every consumer runs through tsx/vitest/tsc, but
  * useless to someone who just ran `npx pointcast`), so they are bundled in. `@huggingface/
- * transformers` and `@modelcontextprotocol/sdk` stay external (real npm dependencies, not
- * source-only workspace packages) so npm installs one copy instead of tsup duplicating a large
- * ONNX runtime into dist/. zod is external for the same reason.
+ * transformers` (an optional peer dependency, see src/transcribe/index.ts) and
+ * `@modelcontextprotocol/sdk` stay external (real npm packages, not source-only workspace
+ * packages) so npm installs one copy instead of tsup duplicating a large ONNX runtime into dist/.
+ * zod is external for the same reason.
  */
 export default defineConfig({
   entry: { index: "src/index.ts" },
@@ -15,7 +16,9 @@ export default defineConfig({
   target: "node22",
   platform: "node",
   clean: true,
-  splitting: false,
+  // The local transcription engine is imported dynamically (src/transcribe/index.ts): splitting
+  // puts it, and its import of @huggingface/transformers, in a chunk loaded only when used.
+  splitting: true,
   sourcemap: false,
   dts: false,
   shims: false,

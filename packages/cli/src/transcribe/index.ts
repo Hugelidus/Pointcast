@@ -1,9 +1,4 @@
-import {
-  LocalTranscriptionEngine,
-  TranscriptionError,
-  type TranscribeOptions,
-  type TranscriptionEngine,
-} from "@pointcast/transcribe";
+import type { LocalTranscriptionEngine, TranscribeOptions, TranscriptionEngine } from "@pointcast/transcribe";
 import type { WordsFile } from "@pointcast/core";
 import { CliError } from "../errors";
 import { OpenAiTranscriptionEngine, type OpenAiEngineOptions } from "./openai";
@@ -23,7 +18,7 @@ export interface CreateEngineOptions {
 export function createEngine(engineName: EngineName, options: CreateEngineOptions = {}): TranscriptionEngine {
   switch (engineName) {
     case "local":
-      return new CliLocalEngine(new LocalTranscriptionEngine({ model: options.model, threads: options.threads }));
+      return new CliLocalEngine(options);
     case "openai": {
       const openaiOpts: OpenAiEngineOptions = { model: options.model };
       return new OpenAiTranscriptionEngine(openaiOpts);
@@ -36,18 +31,47 @@ export function createEngine(engineName: EngineName, options: CreateEngineOption
 }
 
 /**
+ * @pointcast/transcribe's DEFAULT_MODEL, repeated rather than imported: importing anything from
+ * that package would load transformers.js at startup (transcribe/index.test.ts checks they agree).
+ */
+export const LOCAL_DEFAULT_MODEL = "Xenova/whisper-base";
+
+/**
+ * The local engine is the only part of the CLI that needs transformers.js and ONNX Runtime
+ * (about 450 MB installed), so they are an optional peer dependency, loaded on first use:
+ * `npx pointcast mcp` and `pointcast process` on a session the extension already transcribed
+ * install and start without them. tsup's code splitting keeps this import out of the main bundle.
+ */
+async function loadLocalEngine(): Promise<typeof import("@pointcast/transcribe")> {
+  try {
+    return await import("@pointcast/transcribe");
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND" && String(error).includes("@huggingface/transformers");
+    if (!missing) throw error;
+    throw new CliError(
+      "Transcribing on this machine needs @huggingface/transformers, which is not installed with pointcast to keep it small. " +
+        'Install it next to pointcast ("npm install -g @huggingface/transformers" when pointcast is installed globally), ' +
+        'run "npx -p pointcast -p @huggingface/transformers pointcast ...", or use --engine openai.',
+    );
+  }
+}
+
+/**
  * The shared local engine speaks to any interface; this adds what only the CLI says: which flag
  * fixes a language problem, and the note about the unsupported prompt.
  */
 class CliLocalEngine implements TranscriptionEngine {
   readonly name: string;
+  private engine: LocalTranscriptionEngine | undefined;
 
-  constructor(private readonly engine: LocalTranscriptionEngine) {
-    this.name = engine.name;
+  constructor(private readonly options: CreateEngineOptions) {
+    this.name = `local:${options.model ?? LOCAL_DEFAULT_MODEL}`;
   }
 
   async transcribe(samples: Float32Array, opts: TranscribeOptions): Promise<WordsFile> {
     if (opts.prompt) warnPromptUnsupportedOnce();
+    const { LocalTranscriptionEngine, TranscriptionError } = await loadLocalEngine();
+    this.engine ??= new LocalTranscriptionEngine({ model: this.options.model, threads: this.options.threads });
     try {
       return await this.engine.transcribe(samples, opts);
     } catch (error) {

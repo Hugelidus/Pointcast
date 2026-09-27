@@ -63,6 +63,8 @@ describe("parseCommandLine", () => {
     expect(parseCommandLine(["record"])).toEqual({ command: "usage", exitCode: 1 });
     expect(parseCommandLine(["transcribe"])).toEqual({ command: "usage", exitCode: 1 });
     expect(parseCommandLine(["--help"])).toEqual({ command: "usage", exitCode: 0 });
+    expect(parseCommandLine(["--version"])).toEqual({ command: "version" });
+    expect(parseCommandLine(["-v"])).toEqual({ command: "version" });
   });
 
   it("parses process --format", () => {

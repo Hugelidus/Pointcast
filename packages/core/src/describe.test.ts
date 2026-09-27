@@ -4,6 +4,7 @@ import {
   eventText,
   formatClock,
   fullSource,
+  isShortValue,
   shortSource,
   urlLabel,
 } from "./describe";
@@ -75,6 +76,13 @@ describe("eventText", () => {
     expect(eventText(event())).toBe("Quantity");
     const icon = event({ element: { ...event().element, text: "", label: "Close" } });
     expect(eventText(icon)).toBe("Close");
+  });
+});
+
+describe("isShortValue", () => {
+  it("is a value with no run of two letters: counters, amounts, marks", () => {
+    for (const value of ["3", "12", "+5", "99+", "$4", "•", "✓", " 2+ ", "3d", "A-1"]) expect(isShortValue(value), value).toBe(true);
+    for (const text of ["", "  ", "Messages", "3 new", "Ñu", "12 días"]) expect(isShortValue(text), text).toBe(false);
   });
 });
 

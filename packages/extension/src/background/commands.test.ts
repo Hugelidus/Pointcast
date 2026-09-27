@@ -13,7 +13,7 @@ const fake = vi.hoisted(() => {
   });
   const storage = new Map<string, unknown>();
   const local = new Map<string, unknown>();
-  const downloads = new Map<number, { id: number; filename: string; state: string }>();
+  const downloads = new Map<number, { id: number; filename: string; state: string; error?: string }>();
   return {
     storage,
     local,
@@ -264,6 +264,8 @@ describe("finishProcessing", () => {
       lastResult: { sessionId: BASE_ID, copied: true, downloadId: 1, audioMs: 12_000, code: DONE.code },
     });
     expect(state().error).toBeUndefined();
+    // Saved right where startSessionDownloads asked Chrome to put it: no warning.
+    expect(state().warning).toBeUndefined();
     expect(await readLastMarkdown()).toBe(DONE.markdown);
     // Never where content scripts can read it: that area is open to them (background.ts).
     expect([...fake.storage.values()]).not.toContain(DONE.markdown);
@@ -358,6 +360,59 @@ describe("finishProcessing", () => {
     for (const item of fake.downloads.values()) item.state = "complete";
     await commands.finishSessionIfSaved();
     expect(state().status).toBe("idle");
+  });
+
+  it("warns when Chrome's 'ask where to save' setting saved a file outside the session folder", async () => {
+    await stopped();
+    const download = browser.downloads.download;
+    // Chrome shows a Save dialog for every file when that setting is on, ignoring `saveAs: false`;
+    // simulate the user pointing one of them at the plain Downloads folder instead.
+    browser.downloads.download = async (options) => {
+      const id = await download(options);
+      const item = fake.downloads.get(id);
+      if (item && options.filename?.endsWith("session.md")) item.filename = "C:\\Users\\me\\Downloads\\session.md";
+      return id;
+    };
+    try {
+      await commands.finishProcessing(BASE_ID, DONE);
+    } finally {
+      browser.downloads.download = download;
+    }
+    expect(state()).toMatchObject({
+      status: "idle",
+      warning: expect.stringMatching(/Chrome asked where to save each file.*not in Downloads\/pointcast/),
+    });
+    // Must not claim it saved to the session folder when it did not.
+    expect(fake.notify).toHaveBeenCalledWith(
+      "pointcast",
+      "Copied — paste it into your agent. See the popup for a warning.",
+    );
+  });
+
+  it("says a save dialog was cancelled, with the same advice, when a download is USER_CANCELED", async () => {
+    await stopped();
+    const download = browser.downloads.download;
+    browser.downloads.download = async (options) => {
+      const id = await download(options);
+      if (options.filename?.endsWith("words.json")) {
+        const item = fake.downloads.get(id);
+        if (item) {
+          item.state = "interrupted";
+          item.error = "USER_CANCELED";
+        }
+      }
+      return id;
+    };
+    try {
+      expect(await commands.finishProcessing(BASE_ID, DONE)).toEqual({ ok: true });
+    } finally {
+      browser.downloads.download = download;
+    }
+    expect(state()).toMatchObject({
+      status: "idle",
+      error: expect.stringMatching(/a save dialog was cancelled.*Ask where to save each file before downloading/),
+    });
+    expect(fake.notify).toHaveBeenCalledWith("pointcast: saving failed", expect.stringMatching(/save dialog was cancelled/));
   });
 });
 

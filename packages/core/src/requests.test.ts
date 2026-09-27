@@ -184,6 +184,22 @@ Pages by full URL: \`http://localhost:5173/orders\` · \`http://localhost:5173/s
     expect(md).toContain("- [b] a «Sales Report» in «Sales by category · Desktop PC» on `/settings`\n");
   });
 
+  it("says which item a short value belongs to, in both layouts", () => {
+    // The Messages badge of examples/react-dashboard, as captured and resolved.
+    const badge = el("span", "3", {
+      context: "Main",
+      itemLabel: "Messages",
+      renderedBy: [{ component: "Sidebar", file: "src/App.tsx" }],
+      resolved: [{ kind: "data", file: "src/data/nav.ts", line: 16, via: "dev-server" }],
+    });
+    const words = [w(" Esto", 0, 300), w(" dice", 300, 600), w(" tres.", 600, 1000)];
+    const s = session([point("e1", 100, badge)]);
+    expect(requests(s, transcript(words))).toContain("  - on screen: span «3» next to «Messages» in «Main» on `/settings`\n");
+    expect(renderMarkdown(s, transcript(words), { format: "requests", layout: "dom-first" })).toContain(
+      "- [a] span «3» next to «Messages» in «Main» on `/settings`\n",
+    );
+  });
+
   it("puts a selection made as a sentence starts in that sentence's request (eval, shadcn-admin)", () => {
     // Whisper's times from the eval recording; the selection starts 106 ms into "Y".
     const words = [

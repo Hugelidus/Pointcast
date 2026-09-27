@@ -90,6 +90,12 @@ describe("renderAppendix", () => {
     expect(joined).not.toContain("<script>alert(1)</script>");
   });
 
+  it("names the item a short value belongs to", () => {
+    const badge = ev("e1", { element: element({ tag: "span", text: "3", context: "Main", itemLabel: "*Messages*" }) });
+    const joined = renderAppendix([badge], [placement("e1")], [], OPTS).join("\n");
+    expect(joined).toContain("- context: «Main»\n- next to: «\\*Messages\\*»");
+  });
+
   it("escapes a selector containing backticks so the code span still closes correctly", () => {
     const nasty = ev("e1", { element: element({ selector: "div[data-x='`a`']" }) });
     const blocks = renderAppendix([nasty], [placement("e1")], [], OPTS);

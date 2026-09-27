@@ -204,6 +204,59 @@ describe("context: the title of the card or section around an element", () => {
   });
 });
 
+describe("itemLabel: the item a short value belongs to", () => {
+  const itemLabelOf = (html: string, css: string, options = {}): string | undefined => {
+    document.body.innerHTML = html;
+    return describeElement(document.querySelector(css) as Element, options).itemLabel;
+  };
+
+  // examples/react-dashboard's sidebar, as React renders it: no whitespace between the spans.
+  const SIDEBAR = `<div id="root"><nav aria-label="Main"><ul>
+    <li><a href="/orders"><span>Orders</span></a></li>
+    <li><a href="/messages"><span>Messages</span><span class="badge">3</span></a></li>
+  </ul></nav></div>`;
+
+  it("names the link a badge sits in, without the badge's own text (the recording that asked for it)", () => {
+    document.body.innerHTML = SIDEBAR;
+    expect(describeElement(document.querySelector(".badge") as Element)).toMatchObject({
+      text: "3",
+      itemLabel: "Messages",
+      context: "Main",
+      path: "div#root › nav«Main» › ul › li[2] › span[2]",
+    });
+    // The words on both sides of the value stay apart.
+    expect(itemLabelOf(`<ul><li><b>Top</b><span id="v">+5</span><b>sellers</b></li></ul>`, "#v")).toBe("Top sellers");
+    expect(itemLabelOf(`<div role="listbox"><div role="option">Priority <i id="v">✓</i></div></div>`, "#v")).toBe("Priority");
+  });
+
+  it("gives a table cell its row's label, not the whole row", () => {
+    const table = `<table><thead><tr><th>Order</th><th>Customer</th><th>Total</th></tr></thead><tbody>
+      <tr><td>A-1042</td><td>Lina Torres</td><td id="total"><span id="amount">$128.00</span></td></tr>
+      <tr><td id="qty">2</td><th scope="row">Lina Torres</th><td>$64.50</td></tr>
+    </tbody></table>`;
+    expect(itemLabelOf(table, "#total")).toBe("A-1042");
+    expect(itemLabelOf(table, "#amount")).toBe("A-1042");
+    expect(itemLabelOf(table, "#qty")).toBe("Lina Torres"); // its th[scope=row], before its first other cell
+  });
+
+  it("is absent for words, for a value alone in its item, and beyond a few levels", () => {
+    expect(itemLabelOf(SIDEBAR, "a[href='/orders'] span")).toBeUndefined(); // «Orders» is words, not a value
+    expect(itemLabelOf(`<ul class="pages"><li><button id="p">3</button></li></ul>`, "#p")).toBeUndefined();
+    expect(itemLabelOf(`<button aria-label="Notifications"><svg></svg><span id="n">2+</span></button>`, "#n")).toBeUndefined();
+    expect(itemLabelOf(`<li>Messages<div><div><div><div><span id="deep">3</span></div></div></div></div></li>`, "#deep")).toBeUndefined();
+  });
+
+  it("reads nothing sensitive, is at most 60 characters and redacted on enabled sites", () => {
+    expect(itemLabelOf(`<li data-sensitive>CANARY-7391 <span id="s">3</span></li>`, "#s")).toBeUndefined();
+    expect(itemLabelOf(`<li><span data-sensitive>CANARY-7391</span> <span id="s">3</span></li>`, "#s")).toBeUndefined();
+    const long = itemLabelOf(`<li>${"A very long item label ".repeat(5)}<span id="s">3</span></li>`, "#s");
+    expect(long?.length).toBeLessThanOrEqual(60);
+    expect(long?.endsWith("…")).toBe(true);
+    const personal = `<ul><li><a href="/inbox">bob@example.com <span id="s">3</span></a></li></ul>`;
+    expect(itemLabelOf(personal, "#s", { redactPersonalData: true })).toBe("[redacted]");
+  });
+});
+
 describe("source parsing", () => {
   function sourceOf(value: string, attributes = ["data-source"]) {
     document.body.innerHTML = `<div data-source="${value}" data-loc="x.vue:1"><b>x</b></div>`;

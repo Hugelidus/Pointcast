@@ -56,11 +56,25 @@ describe("mcp sessions tools", () => {
 
   describe("resolveSessionDirById", () => {
     it("resolves 'latest' to the newest session dir", async () => {
-      expect(await resolveSessionDirById({ dirFlag: base }, "latest")).toBe(join(base, "2026-01-02_09-00-00"));
+      expect(await resolveSessionDirById({ dirFlag: base }, "latest")).toEqual({
+        dir: join(base, "2026-01-02_09-00-00"),
+        skippedNewer: [],
+      });
+    });
+
+    it("notes newer folders with no session.json that 'latest' had to skip", async () => {
+      mkdirSync(join(base, "2026-01-03_09-00-00"));
+      expect(await resolveSessionDirById({ dirFlag: base }, "latest")).toEqual({
+        dir: join(base, "2026-01-02_09-00-00"),
+        skippedNewer: ["2026-01-03_09-00-00"],
+      });
     });
 
     it("joins an explicit id onto the base without checking it exists", async () => {
-      expect(await resolveSessionDirById({ dirFlag: base }, "2026-01-01_09-00-00")).toBe(join(base, "2026-01-01_09-00-00"));
+      expect(await resolveSessionDirById({ dirFlag: base }, "2026-01-01_09-00-00")).toEqual({
+        dir: join(base, "2026-01-01_09-00-00"),
+        skippedNewer: [],
+      });
     });
   });
 

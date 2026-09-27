@@ -1,4 +1,4 @@
-import { projectRelativePath, type ElementInfo, type SourceRef } from "@pointcast/core";
+import { isShortValue, projectRelativePath, type ElementInfo, type SourceRef } from "@pointcast/core";
 import { requestFrameworkInfo } from "./component-bridge";
 import { composedParent, isShadowRoot } from "./dom";
 import { isGeneratedId } from "./noise";
@@ -28,8 +28,8 @@ function stableId(el: Element): string | undefined {
 
 // ---------------------------------------------------------------------------------- label
 
-function textOf(el: Element, options: DescribeOptions): string {
-  return isSensitive(el, options) ? "" : visibleText(el, options, MAX_TEXT);
+function textOf(el: Element, options: DescribeOptions, except?: Element): string {
+  return isSensitive(el, options) ? "" : visibleText(el, options, MAX_TEXT, except);
 }
 
 /** Text of the elements `el`'s aria-labelledby points at ("" when none). */
@@ -210,6 +210,52 @@ function contextOf(el: Element, options: DescribeOptions): string | undefined {
   return undefined;
 }
 
+// ----------------------------------------------------------------------------- item label
+
+/** How many ancestors up to look for the item a short value belongs to. */
+const MAX_ITEM_LEVELS = 4;
+const ITEM_TAGS = new Set(["li", "button", "label"]);
+const ITEM_ROLES = new Set(["listitem", "row", "option", "menuitem", "tab", "treeitem"]);
+
+function isItem(el: Element): boolean {
+  const role = el.getAttribute("role");
+  return ITEM_TAGS.has(el.localName) || (el.localName === "a" && el.hasAttribute("href")) || (role !== null && ITEM_ROLES.has(role));
+}
+
+/** A table row's label, for a value in `cell`: its `th[scope=row]`, else its first other cell. */
+function rowLabel(cell: Element, options: DescribeOptions): string {
+  const row = cell.parentElement;
+  if (row === null || row.localName !== "tr") return "";
+  const others = Array.from(row.children).filter((c) => (c.localName === "td" || c.localName === "th") && c !== cell);
+  const label = others.find((c) => c.localName === "th" && c.getAttribute("scope") === "row") ?? others[0];
+  return label === undefined ? "" : textOf(label, options);
+}
+
+/**
+ * The label of the item a short value belongs to (ElementInfo.itemLabel): "Messages" for the «3»
+ * badge in the Messages link. The nearest list item, link, button, label or item role above the
+ * element, read without the element's own text; for a table cell, its row's label, not the whole
+ * row. A lone "3" cannot be searched in the code (it is everywhere) nor told apart from the other
+ * counters on the page; "the 3 next to Messages" can.
+ */
+function itemLabelOf(el: Element, text: string, options: DescribeOptions): string | undefined {
+  if (!isShortValue(text) || isSensitive(el, options)) return undefined;
+  let label = "";
+  let current: Element | null = el;
+  for (let level = 0; current !== null && level <= MAX_ITEM_LEVELS; level++, current = composedParent(current)) {
+    if (current.localName === "td" || current.localName === "th") {
+      label = rowLabel(current, options);
+      break;
+    }
+    if (current !== el && isItem(current)) {
+      label = textOf(current, options, el);
+      break;
+    }
+  }
+  label = collapseWhitespace(label);
+  return /\p{L}/u.test(label) ? truncate(label, MAX_CONTEXT) : undefined;
+}
+
 // ----------------------------------------------------------------------------------- path
 
 function pathSegment(el: Element, options: DescribeOptions): string {
@@ -310,6 +356,7 @@ function redactPersonal(info: ElementInfo): ElementInfo {
     ...(info.label !== undefined ? { label: redactPersonalText(info.label) } : {}),
     ...(info.hint !== undefined ? { hint: redactPersonalText(info.hint) } : {}),
     ...(info.context !== undefined ? { context: redactPersonalText(info.context) } : {}),
+    ...(info.itemLabel !== undefined ? { itemLabel: redactPersonalText(info.itemLabel) } : {}),
     selector,
     selectorUnique: info.selectorUnique && selector === info.selector,
     path: redactPersonalText(info.path),
@@ -319,9 +366,9 @@ function redactPersonal(info: ElementInfo): ElementInfo {
 
 /**
  * Everything the session keeps about one element: grep keys for the agent (text, label, hint,
- * context, path, source, component, renderedBy) and a selector for machines (D3). Already
- * sanitized (D8): sensitive elements keep tag, selector, path and label, with empty text and
- * redacted html.
+ * context, itemLabel, path, source, component, renderedBy) and a selector for machines (D3).
+ * Already sanitized (D8): sensitive elements keep tag, selector, path and label, with empty text
+ * and redacted html.
  */
 export function describeElement(el: Element, options: Partial<DescribeOptions> = {}): ElementInfo {
   const settings: DescribeOptions = { ...DEFAULT_DESCRIBE_OPTIONS, ...options };
@@ -330,6 +377,7 @@ export function describeElement(el: Element, options: Partial<DescribeOptions> =
   const label = labelOf(el, settings);
   const hint = hintOf(el, settings);
   const context = contextOf(el, settings);
+  const itemLabel = itemLabelOf(el, text, settings);
   const { selector, unique } = buildComposedSelector(el, {
     sourceAttributes: settings.sourceAttributes,
     sensitiveAttribute: settings.sensitiveAttribute,
@@ -345,6 +393,7 @@ export function describeElement(el: Element, options: Partial<DescribeOptions> =
     ...(label !== undefined && label !== text ? { label } : {}),
     ...(hint !== undefined ? { hint } : {}),
     ...(context !== undefined ? { context } : {}),
+    ...(itemLabel !== undefined ? { itemLabel } : {}),
     selector,
     selectorUnique: unique,
     path: readablePath(el, settings),

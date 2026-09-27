@@ -56,6 +56,15 @@ export interface ElementInfo {
    * sessions recorded before 2026-09-27.
    */
   context?: string;
+  /**
+   * For an element whose text is a short value (isShortValue: "3", "+5", "99+", "$4"), the label
+   * of the list item, row, link or button it belongs to, at most 60 characters: that item's visible
+   * text without the element's own, e.g. "Messages" for the «3» badge of the Messages link, or a
+   * table row's `th[scope=row]` (else its first other cell) for a cell. A lone "3" is written all
+   * over a codebase; next to its item it can be found. Absent when the item has no letters to
+   * add, for sensitive elements, and in sessions recorded before 2026-09-27.
+   */
+  itemLabel?: string;
   /** CSS selector, unique in the document at capture time when selectorUnique is true. */
   selector: string;
   selectorUnique: boolean;
@@ -112,9 +121,10 @@ export interface CodeFrame {
 /** A location in `ElementInfo.resolved`. */
 export interface ResolvedLocation {
   /**
-   * "text": the element's literal (text, label or href) appears exactly once in this file of the
-   * chain, or (when the chain's files have nothing) in the file defining one of its components;
-   * "data": the literal lives in a data file imported by one of those files.
+   * "text": the element's literal (text, label or href, or a short value next to its itemLabel)
+   * appears exactly once in this file of the chain, or (when the chain's files have nothing) in
+   * the file defining one of its components; "data": the literal lives in a data file imported by
+   * one of those files, outside the component files searched.
    */
   kind: "text" | "data";
   /** Project-relative path. */

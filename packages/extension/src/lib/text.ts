@@ -87,9 +87,10 @@ export function isTextOpaque(el: Element, options: SensitivityOptions): boolean 
 /**
  * Visible text of `root`, whitespace-collapsed and cut to `max` characters.
  * Walks the DOM instead of using innerText so it can skip sensitive subtrees and form
- * controls, and stop early on huge containers.
+ * controls, and stop early on huge containers. `except`: a descendant whose text is left out
+ * (a badge's own «3», when reading the item it sits in); the words around it stay apart.
  */
-export function visibleText(root: Element, options: SensitivityOptions, max: number): string {
+export function visibleText(root: Element, options: SensitivityOptions, max: number, except?: Element): string {
   const pieces: string[] = [];
   let length = 0;
 
@@ -104,6 +105,10 @@ export function visibleText(root: Element, options: SensitivityOptions, max: num
     if (node.nodeType !== ELEMENT_NODE) return;
     const el = node as Element;
     if (el !== root && isTextOpaque(el, options)) return;
+    if (el === except) {
+      pieces.push(" ");
+      return;
+    }
     const separated = !INLINE_TAGS.has(el.localName);
     if (separated) pieces.push(" ");
     for (const child of Array.from(el.childNodes)) visit(child);

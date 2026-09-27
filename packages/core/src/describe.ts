@@ -43,6 +43,15 @@ export function elementText(element: ElementInfo): string {
   return element.text !== "" ? element.text : (element.label ?? "");
 }
 
+/**
+ * A value rather than words: non-empty, with no run of two or more letters ("3", "12", "+5",
+ * "99+", "$4", "•", "✓"). Capture looks for the item such a value belongs to
+ * (ElementInfo.itemLabel), and the resolver looks the value up through that item, not alone.
+ */
+export function isShortValue(text: string): boolean {
+  return text.trim() !== "" && !/\p{L}{2}/u.test(text);
+}
+
 /** What the user pointed at: the selected text for selections, else the element's text. */
 export function eventText(event: CapturedEvent): string {
   if (event.gesture === "select" && event.selection && event.selection.text !== "") {

@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import type { NavItem } from "../data/nav";
+import { NAV_ITEMS } from "../data/nav";
 import type { Page } from "../types";
 
-defineProps<{ items: NavItem[]; page: Page }>();
+defineProps<{ page: Page }>();
 const emit = defineEmits<{ navigate: [page: Page] }>();
 </script>
 
 <template>
-  <!-- Built entirely from data/nav.ts (passed down by App.vue): change the badge count or add an item there, not here. -->
+  <!-- Built entirely from data/nav.ts: change the badge count or add an item there, not here. -->
   <nav class="sidebar" aria-label="Main">
     <div class="sidebar-brand">Acme Store</div>
     <ul class="nav-list">
-      <li v-for="item in items" :key="item.id">
+      <li v-for="item in NAV_ITEMS" :key="item.id">
         <a
           :href="item.href"
           class="nav-item"

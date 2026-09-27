@@ -1,3 +1,4 @@
+import { isShortValue } from "../describe";
 import { oneLine, truncate } from "../markdown";
 import type { CapturedEvent, CodeFrame, ElementInfo, ResolvedLocation, SessionFile } from "../schema";
 import { cleanPath, codeChain, NOT_APP_CODE } from "./chain";
@@ -8,8 +9,9 @@ import { cleanPath, codeChain, NOT_APP_CODE } from "./chain";
  * rules. The rules are Stage 0's repo lookup, which is what passed the bar
  * (docs/eval/stage0-code-pointer-2026-09-27.md, "P-chain-repo"); keep them as they are unless an
  * evaluation says otherwise. Silence beats a wrong location: anything ambiguous yields nothing.
- * One extension, only where Stage 0 found nothing: the files defining the chain's components
- * (resolveElement, rule 4; docs/decisions.md D9).
+ * Two extensions (resolveElement; docs/decisions.md D9): the files defining the chain's
+ * components, only where Stage 0 found nothing (rule 4), and a short value looked up through the
+ * item it belongs to (rule 3b), which needs a field Stage 0's sessions did not have (itemLabel).
  */
 
 /** Reads project source for the resolver. */
@@ -29,18 +31,23 @@ export type SourceVia = ResolvedLocation["via"];
  * Code locations for one element, [] or exactly one, from its chain (`renderedBy`):
  * 1. its literal, the selected text or else its visible text (then the word runs between numbers,
  *    "Active Now" in "Active Now +573"), written as a code literal exactly once in exactly one
- *    chain file -> "text". Found more than once: nothing, and no further step;
+ *    chain file -> "text". Found more than once: nothing, and no further step. Skipped for a short
+ *    value that capture tied to its item (itemOf): 3b looks it up through the item instead;
  * 2. else its label, once in the chain files -> "text";
  * 3. else its link's href (not "#…"), once across the chain files and the data modules they
  *    import (one hop), pointing at the element's text next to it when it is there -> "data"
  *    outside the chain (the Chats badge: `badge: '3'` in sidebar-data.ts), "text" inside.
- * 4. when 1-3 found nothing (and no literal was written twice), 1-3 once more over the chain files
- *    plus the files that define the chain's components (withDefinitions), and the data modules
- *    those import. In the most common app shape the component that renders the element imports
- *    its own data (Sidebar.tsx imports NAV_ITEMS), and Sidebar.tsx is where the element is
- *    defined, not a chain file: React 19 and Vue frames are where each instance is USED. Whatever
- *    1-3 find on the chain alone stays exactly as Stage 0 found it (a location, or silence over a
- *    duplicate): definitions are read only where Stage 0 had nothing to go on.
+ * 3b. else, for a short value ("3", "+5": isShortValue) with its item's label (`itemLabel`,
+ *    "Messages"), that label as a code literal once across the same files as 3, and the value
+ *    written on exactly one line of that entry (3's window) -> that line, "data" or "text" as in
+ *    3. The label found but the value not next to it: nothing (the count may be computed).
+ * 4. when 1-3b found nothing (and no literal was written twice), 1-3b once more over the chain
+ *    files plus the files that define the chain's components (withDefinitions), and the data
+ *    modules those import. In the most common app shape the component that renders the element
+ *    imports its own data (Sidebar.tsx imports NAV_ITEMS), and Sidebar.tsx is where the element
+ *    is defined, not a chain file: React 19 and Vue frames are where each instance is USED.
+ *    Whatever 1-3 find on the chain alone stays exactly as Stage 0 found it (a location, or
+ *    silence over a duplicate): definitions are read only where Stage 0 had nothing to go on.
  * Comments are not code: a literal in a comment is not a hit (withoutComments).
  * Only those files and their direct imports are read: never a search of the whole project.
  * Each location carries its `snippet` (sourceSnippet), taken from the lines already read, except
@@ -67,7 +74,7 @@ export async function resolveElement(
 }
 
 /**
- * Rules 1-3 of resolveElement over `files`: a location; [] when the literal is written more than
+ * Rules 1-3b of resolveElement over `files`: a location; [] when the literal is written more than
  * once (silence, and no further step); undefined when nothing was found.
  */
 async function lookup(
@@ -82,8 +89,9 @@ async function lookup(
     return [{ kind, file: hit.file, line: hit.line, via, ...(snippet === undefined ? {} : { snippet }) }];
   };
   const code = codeOf(files);
+  const item = itemOf(element, text);
 
-  for (const phrase of phrases(text)) {
+  for (const phrase of item === undefined ? phrases(text) : []) {
     const hits = hitsIn(code, literalPattern(phrase));
     if (hits.length === 1) return at("text", hits[0], files);
     if (hits.length > 1) return [];
@@ -95,25 +103,51 @@ async function lookup(
   }
 
   const href = HREF.exec(element.html)?.[1] ?? HREF.exec(element.selector)?.[1];
+  if (href === undefined && item === undefined) return undefined;
+  const pool = new Map([...files, ...(await importedData(files, reader))]);
+  const poolCode = codeOf(pool);
+  const kind = (hit: Hit): ResolvedLocation["kind"] => (files.has(hit.file) ? "text" : "data");
+
   if (href !== undefined) {
-    const pool = new Map([...files, ...(await importedData(files, reader))]);
-    const poolCode = codeOf(pool);
     const hits = hitsIn(poolCode, new RegExp(`["'\`]${escapeRegExp(href)}["'\`]`));
     if (hits.length === 1) {
       const hit = hits[0];
       // In a data file the element's own text is usually a line or two away, in the same entry.
-      const lines = poolCode.get(hit.file) ?? [];
-      const near: number[] = [];
-      if (text.trim() !== "") {
-        const pattern = literalPattern(text.trim());
-        for (let i = Math.max(0, hit.line - 4); i < Math.min(lines.length, hit.line + 3); i++) {
-          if (pattern.test(lines[i])) near.push(i + 1);
-        }
-      }
-      return at(files.has(hit.file) ? "text" : "data", { file: hit.file, line: near.length === 1 ? near[0] : hit.line }, pool);
+      const near = text.trim() === "" ? [] : linesNear(poolCode, hit, literalPattern(text.trim()));
+      return at(kind(hit), { file: hit.file, line: near.length === 1 ? near[0] : hit.line }, pool);
+    }
+  }
+
+  if (item !== undefined) {
+    const hits = hitsIn(poolCode, literalPattern(item));
+    if (hits.length === 1) {
+      // Unlike an href, the label says which entry, not where the value is: no line without it.
+      const near = linesNear(poolCode, hits[0], literalPattern(text.trim(), ENTRY_END));
+      if (near.length === 1) return at(kind(hits[0]), { file: hits[0].file, line: near[0] }, pool);
     }
   }
   return undefined;
+}
+
+/**
+ * The label of the item a short value belongs to (ElementInfo.itemLabel, rule 3b), when the text
+ * looked up is that short value. Without one (older sessions, a badge alone in its button) the
+ * value goes through rule 1 like any text, as in Stage 0: vuestic's «2+» is found there, written
+ * once (`<template #text> 2+</template>`), and must stay found.
+ */
+function itemOf(element: ElementInfo, text: string): string | undefined {
+  const label = typeof element.itemLabel === "string" ? oneLine(element.itemLabel) : "";
+  return label !== "" && isShortValue(text) ? label : undefined;
+}
+
+/** Lines (1-based) matching `pattern` within the entry around a hit: 3 lines either side. */
+function linesNear(code: Sources, hit: Hit, pattern: RegExp): number[] {
+  const lines = code.get(hit.file) ?? [];
+  const near: number[] = [];
+  for (let i = Math.max(0, hit.line - 4); i < Math.min(lines.length, hit.line + 3); i++) {
+    if (pattern.test(lines[i])) near.push(i + 1);
+  }
+  return near;
 }
 
 /**
@@ -355,12 +389,15 @@ function phrases(text: string): string[] {
 /**
  * The text as a code literal: bounded by a quote, `>`, `=`, `:` or whitespace before and a quote,
  * `<`, `,` or the line end after, so "Users" does not match "mapUsers". Whitespace inside matches
- * any whitespace (JSX text wraps).
+ * any whitespace (JSX text wraps). `closers`: more characters that may follow it (ENTRY_END).
  */
-function literalPattern(text: string): RegExp {
+function literalPattern(text: string, closers = ""): RegExp {
   const body = escapeRegExp(text).replace(/\s+/g, "\\s+");
-  return new RegExp(`(^|[>"'\`=:]\\s*|\\s)${body}(\\s*[<"'\`,]|\\s*$)`);
+  return new RegExp(`(^|[>"'\`=:]\\s*|\\s)${body}(\\s*[<"'\`,${closers}]|\\s*$)`);
 }
+
+/** A value often ends its entry, `badge: 3 }` or `[1, 3]` (rule 3b), where a text has a quote. */
+const ENTRY_END = "}\\]";
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

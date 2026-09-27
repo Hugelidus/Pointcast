@@ -3,8 +3,9 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import path from "node:path";
 import { z } from "zod";
 import { CliError } from "../errors";
-import type { ResolveSessionsBaseOptions } from "../process/discover";
+import { skippedNewerSessionsNote, type ResolveSessionsBaseOptions } from "../process/discover";
 import { getElement } from "./get-element";
+import { VERSION } from "../version";
 import { getSession, listSessions, resolveSessionDirById, type RepoOption } from "./sessions";
 
 /** Text-only tool result, the shape every tool below returns. */
@@ -43,7 +44,7 @@ const repoArgument = z
  * what a pointcast recording captured — not to transcribe or re-run anything.
  */
 export function createServer(options: ServerOptions): McpServer {
-  const server = new McpServer({ name: "pointcast", version: "0.0.0" });
+  const server = new McpServer({ name: "pointcast", version: VERSION });
   const repoFor = (repo: string | undefined): RepoOption["repo"] =>
     repo === undefined ? { root: options.repoRoot, explicit: false } : { root: path.resolve(options.repoRoot, repo), explicit: true };
 
@@ -73,10 +74,13 @@ export function createServer(options: ServerOptions): McpServer {
     },
     async ({ id, repo }) => {
       try {
-        const dir = await resolveSessionDirById(options, id);
+        const { dir, skippedNewer } = await resolveSessionDirById(options, id);
         const result = await getSession(dir, { repo: repoFor(repo) });
+        // Both are one-liners above the spec: a folder "latest" had to skip (no session.json,
+        // usually Chrome's save dialog), then the project mismatch getSession itself found.
+        const notes = [skippedNewerSessionsNote(skippedNewer), result.warning].filter((n): n is string => n !== undefined);
         return text(
-          (result.warning ? `${result.warning}\n\n` : "") +
+          (notes.length ? `${notes.join("\n\n")}\n\n` : "") +
             `# ${result.session.id}\n\n${result.summaryLine} · ${result.chars} chars · ~${result.tokens} tokens\n\n---\n\n${result.markdown}`,
         );
       } catch (error) {
@@ -97,10 +101,11 @@ export function createServer(options: ServerOptions): McpServer {
     },
     async ({ id, eventId, repo }) => {
       try {
-        const dir = await resolveSessionDirById(options, id);
+        const { dir, skippedNewer } = await resolveSessionDirById(options, id);
         const result = await getElement(dir, eventId, { repo: repoFor(repo) });
         const details = JSON.stringify(result.event, null, 2);
-        return text(result.warning ? `${result.warning}\n\n${details}` : details);
+        const notes = [skippedNewerSessionsNote(skippedNewer), result.warning].filter((n): n is string => n !== undefined);
+        return text(notes.length ? `${notes.join("\n\n")}\n\n${details}` : details);
       } catch (error) {
         return toolError(error);
       }

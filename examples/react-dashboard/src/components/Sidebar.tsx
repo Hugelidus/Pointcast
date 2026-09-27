@@ -1,19 +1,18 @@
 import type { Page } from "../App";
-import type { NavItem } from "../data/nav";
+import { NAV_ITEMS } from "../data/nav";
 
 interface SidebarProps {
-  items: NavItem[];
   page: Page;
   onNavigate: (page: Page) => void;
 }
 
-/** Sidebar built entirely from data/nav.ts (passed down by App.tsx): change the badge count or add an item there, not here. */
-export function Sidebar({ items, page, onNavigate }: SidebarProps) {
+/** Sidebar built entirely from data/nav.ts: change the badge count or add an item there, not here. */
+export function Sidebar({ page, onNavigate }: SidebarProps) {
   return (
     <nav className="sidebar" aria-label="Main">
       <div className="sidebar-brand">Acme Store</div>
       <ul className="nav-list">
-        {items.map((item) => (
+        {NAV_ITEMS.map((item) => (
           <li key={item.id}>
             <a
               href={item.href}

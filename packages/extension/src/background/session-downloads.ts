@@ -41,10 +41,54 @@ export async function sessionIdsInHistory(base: string): Promise<Set<string>> {
 
 export type DownloadsOutcome = "in-progress" | "complete" | "failed";
 
-/** Asks Chrome for the current state of each download instead of tracking it in memory. */
-export async function downloadsOutcome(ids: readonly number[]): Promise<DownloadsOutcome> {
+/**
+ * "Turn off ... chrome://settings/downloads.", reused by every message that traces back to
+ * Chrome's "Ask where to save each file before downloading" setting: it makes
+ * `downloads.download({ saveAs: false })` pop a Save dialog for every file anyway, so a file can
+ * land wherever the dialog was pointed, or the download can be cancelled outright.
+ */
+export function turnOffAskWhereAdvice(): string {
+  return 'Turn off "Ask where to save each file before downloading" in chrome://settings/downloads.';
+}
+
+/** Chrome reported saving `filename` inside its own session folder — either OS separator. */
+function isInSessionFolder(filename: string, sessionId: string): boolean {
+  return new RegExp(`[\\\\/]${SESSIONS_FOLDER}[\\\\/]${sessionId}[\\\\/]`).test(filename);
+}
+
+export interface DownloadsCheck {
+  outcome: DownloadsOutcome;
+  /**
+   * Set when `outcome` is "complete" and at least one file is not inside Downloads/pointcast/
+   * <sessionId>/: the session is still saved (the download ids still work for "Show in folder"),
+   * but it is not where `pointcast process` and the MCP server look for it.
+   */
+  warning?: string;
+  /** Set when `outcome` is "failed" and Chrome reports why, e.g. "USER_CANCELED" for a save
+   * dialog the user closed without choosing a file. */
+  error?: string;
+}
+
+/**
+ * Asks Chrome for the current state of every download in a session instead of tracking it in
+ * memory, and — once they are all done — whether Chrome actually saved them where they belong.
+ */
+export async function checkDownloads(sessionId: string, ids: readonly number[]): Promise<DownloadsCheck> {
   const items = await Promise.all(ids.map(async (id) => (await browser.downloads.search({ id }))[0]));
-  if (items.some((item) => item?.state === "in_progress")) return "in-progress";
+  if (items.some((item) => item?.state === "in_progress")) return { outcome: "in-progress" };
+
+  const interrupted = items.find((item) => item?.state === "interrupted");
   // A missing item was erased from the history by the user after it finished: not a failure.
-  return items.some((item) => item?.state === "interrupted") ? "failed" : "complete";
+  if (interrupted) return { outcome: "failed", ...(interrupted.error ? { error: interrupted.error } : {}) };
+
+  // A missing item says nothing about where it was saved: only files Chrome still lists count.
+  if (items.every((item) => item === undefined || isInSessionFolder(item.filename, sessionId))) {
+    return { outcome: "complete" };
+  }
+  return {
+    outcome: "complete",
+    warning:
+      `Chrome asked where to save each file, so this session is not in Downloads/${SESSIONS_FOLDER}/${sessionId}/, ` +
+      `where "pointcast process" and the MCP server look for it. ${turnOffAskWhereAdvice()}`,
+  };
 }

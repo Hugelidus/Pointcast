@@ -186,7 +186,7 @@ function elementLines(
   const element = event.element;
   const page = codeSpan(urlLabel(event.url));
   const notes = gestureNotes(group.map((item) => item.event), options);
-  const onScreen = `${descriptor(element)}${within(element)}${notes} on ${page}`;
+  const onScreen = `${descriptor(element)}${nextTo(element)}${within(element)}${notes} on ${page}`;
   // Code-first only where there is code to lead with, and only where the element is described in
   // full: a repeat is a one-line back-reference in both layouts.
   const code = options.layout === "code-first" && describedIn === undefined ? codeFirstLines(element) : [];
@@ -226,6 +226,15 @@ function descriptor(element: ElementInfo): string {
   const text = oneLine(elementText(element));
   const tag = escapeMarkdown(element.tag);
   return text === "" ? tag : `${tag} «${escapeMarkdown(truncate(text, DESCRIPTOR_TEXT_BUDGET))}»`;
+}
+
+/**
+ * " next to «Messages»": the item a short value belongs to (ElementInfo.itemLabel), which says
+ * which «3» of the page it is.
+ */
+function nextTo(element: ElementInfo): string {
+  const item = oneLine(element.itemLabel ?? "");
+  return item === "" ? "" : ` next to «${escapeMarkdown(truncate(item, DESCRIPTOR_TEXT_BUDGET))}»`;
 }
 
 /**

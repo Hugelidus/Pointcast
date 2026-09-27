@@ -443,6 +443,114 @@ describe("resolveElement: the files that define the chain's components (rule 4)"
   });
 });
 
+/** The Messages badge exactly as the extension captured it on examples/react-dashboard: no href anywhere. */
+const REACT_BADGE_CAPTURED = el(
+  "span",
+  "3",
+  [
+    { component: "Sidebar", file: "src/App.tsx" },
+    { component: "App", file: "src/main.tsx" },
+  ],
+  {
+    context: "Main",
+    itemLabel: "Messages",
+    selector: "span.badge",
+    path: "div#root › nav«Main» › ul › li[4] › span[2]",
+    html: '<span class="badge">3</span>',
+    component: { framework: "react", name: "Sidebar" },
+  },
+);
+
+describe("resolveElement: a short value through the item it belongs to (rule 3b)", () => {
+  it("finds the badge by its item's label, in the data the Sidebar imports (rule 4's pass)", async () => {
+    expect(await resolveElement(REACT_BADGE_CAPTURED, memoryReader(REACT_APP), "dev-server")).toEqual([MESSAGES_DATA]);
+    // Recorded before itemLabel existed: a lone "3" with no href is nothing to go on.
+    const { itemLabel: _, ...recordedBefore } = REACT_BADGE_CAPTURED;
+    expect(await resolveElement(recordedBefore, memoryReader(REACT_APP), "dev-server")).toEqual([]);
+    // Vue: the same through the element's own component file (`__file`).
+    const vue = { ...REACT_BADGE_CAPTURED, renderedBy: [{ component: "Sidebar", file: "src/App.vue" }], component: { framework: "vue", name: "Sidebar", file: "src/components/Sidebar.vue" } };
+    expect(await resolveElement(vue, memoryReader(VUE_APP), "dev-server")).toEqual([MESSAGES_DATA]);
+  });
+
+  it("points at the value's line in a component file, and never searches the lone value itself", async () => {
+    const files = {
+      "src/App.tsx": lines(
+        "export function App() {",
+        "  const layout = { columns: 3, gap: 8 };",
+        "  return (",
+        '    <ul className="nav">',
+        "      <li>",
+        '        <a href="#inbox">Inbox</a>',
+        '        <span className="badge">3</span>',
+        "      </li>",
+        "    </ul>",
+        "  );",
+        "}",
+      ),
+    };
+    const badge = el("span", "3", [{ component: "App", file: "src/App.tsx" }], { itemLabel: "Inbox", html: '<span class="badge">3</span>' });
+    expect(await resolveElement(badge, memoryReader(files), "repo")).toEqual([
+      { kind: "text", file: "src/App.tsx", line: 7, via: "repo", snippet: '<span className="badge">3</span>' },
+    ]);
+    // Rule 1 on the lone "3" (a session without itemLabel) finds it twice, columns: 3 included: silence.
+    const { itemLabel: _, ...alone } = badge;
+    expect(await resolveElement(alone, memoryReader(files), "repo")).toEqual([]);
+  });
+
+  it("says nothing when the value is not next to its label, or is written twice there", async () => {
+    // The count is computed elsewhere: "Messages" is found once, but no "3" in its entry.
+    const computed = {
+      ...REACT_APP,
+      "src/data/nav.ts": lines(
+        "export const NAV_ITEMS = [",
+        '  { id: "orders", label: "Orders", href: "/orders" },',
+        '  { id: "messages", label: "Messages", href: "/messages" },',
+        "];",
+        "",
+        "",
+        "",
+        "export const UNREAD = { messages: 3 };",
+      ),
+    };
+    expect(await resolveElement(REACT_BADGE_CAPTURED, memoryReader(computed), "repo")).toEqual([]);
+    // Two entries of the window hold a 3: which one is Messages' is a guess.
+    const twice = {
+      ...REACT_APP,
+      "src/data/nav.ts": REACT_APP["src/data/nav.ts"].replace('href: "/orders" }', 'href: "/orders", badge: 3 }'),
+    };
+    expect(await resolveElement(REACT_BADGE_CAPTURED, memoryReader(twice), "repo")).toEqual([]);
+  });
+
+  it("keeps Stage 0's «2+»: a short value without an item label still goes through rule 1", async () => {
+    // vuestic-admin's notification badge (eval/.apps, lines 1-6 verbatim): the badge is alone in its
+    // button, so no item label, and rule 1 finds it written once, as in Stage 0.
+    const dropdown = "src/components/navbar/components/dropdowns/NotificationDropdown.vue";
+    const files = {
+      [dropdown]: lines(
+        "<template>",
+        '  <VaDropdown :offset="[13, 0]" class="notification-dropdown" stick-to-edges :close-on-content-click="false">',
+        "    <template #anchor>",
+        '      <VaButton preset="secondary" color="textPrimary">',
+        "        <VaBadge overlap>",
+        "          <template #text> 2+</template>",
+      ),
+    };
+    const badge = el(
+      "span",
+      "2+",
+      [
+        { component: "VaBadge", file: dropdown },
+        { component: "NotificationDropdown", file: "src/components/navbar/components/AppNavbarActions.vue" },
+        { component: "AppNavbarActions", file: "src/components/navbar/AppNavbar.vue" },
+      ],
+      { selector: "span.va-badge__text", html: '<span class="va-badge__text">2+</span>' },
+    );
+    expect(await resolveElement(badge, memoryReader(files), "repo")).toEqual([
+      { kind: "text", file: dropdown, line: 6, via: "repo", snippet: "<template #text> 2+</template>" },
+    ]);
+  });
+});
+
 describe("resolveSession and projectMatch", () => {
   it("fills resolved on a copy of the session and leaves the input untouched", async () => {
     const input = session([SALES_REPORT, USERS, el("h1", "Dashboard", undefined)]);

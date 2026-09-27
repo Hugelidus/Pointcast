@@ -23,7 +23,7 @@ import { showBadge, showOutcomeBadge } from "./badge";
 import { attachToOpenTabs } from "./content-scripts";
 import { notify } from "./notify";
 import { closeOffscreenDocument, ensureOffscreenDocument, hasOffscreenDocument } from "./offscreen-document";
-import { downloadsOutcome, sessionIdsInHistory, startSessionDownloads } from "./session-downloads";
+import { checkDownloads, sessionIdsInHistory, startSessionDownloads, turnOffAskWhereAdvice } from "./session-downloads";
 
 /**
  * The service worker's command handlers. Each one reads the state from storage, acts, and
@@ -352,23 +352,29 @@ export async function finishProcessing(sessionId: string, result: ProcessingResu
 export async function finishSessionIfSaved(): Promise<void> {
   const state = await readState();
   if (state.status !== "processing" || !state.pendingDownloads || !state.sessionId) return;
-  const outcome = await downloadsOutcome(state.pendingDownloads);
-  if (outcome === "in-progress") return;
-  await endProcessing();
   const sessionId = state.sessionId;
-  if (outcome === "failed") {
-    const error = `Saving session ${sessionId} failed; see chrome://downloads.`;
+  const check = await checkDownloads(sessionId, state.pendingDownloads);
+  if (check.outcome === "in-progress") return;
+  await endProcessing();
+  if (check.outcome === "failed") {
+    // A cancelled save dialog is the same root cause as the folder-location warning below (Chrome's
+    // "Ask where to save each file" setting), so it gets the same advice instead of the generic line.
+    const error =
+      check.error === "USER_CANCELED"
+        ? `Saving session ${sessionId} failed: a save dialog was cancelled. ${turnOffAskWhereAdvice()}`
+        : `Saving session ${sessionId} failed; see chrome://downloads.`;
     await setState(idle(state, { error, lastResult: endedNow(state) }));
     await announce(false, "pointcast: saving failed", error);
     return;
   }
   const lastResult = endedNow(state);
+  const warning = [state.warning, check.warning].filter((w): w is string => Boolean(w)).join(" ") || undefined;
   await setState(
     idle(state, {
       lastSessionId: sessionId,
       lastResult,
       ...(state.error ? { error: state.error } : {}),
-      ...(state.warning ? { warning: state.warning } : {}),
+      ...(warning ? { warning } : {}),
     }),
   );
   const folder = `Downloads/${SESSIONS_FOLDER}/${sessionId}/`;
@@ -376,7 +382,11 @@ export async function finishSessionIfSaved(): Promise<void> {
     await announce(false, "pointcast: could not transcribe", `${state.error}`);
   } else {
     const done = lastResult.copied ? "Copied — paste it into your agent." : "Saved. Open the pointcast popup to copy it.";
-    await announce(true, "pointcast", `${done} ${state.warning ? "See the popup for a warning. " : ""}Saved to ${folder}`);
+    const warningNote = warning ? "See the popup for a warning. " : "";
+    // Chrome may have saved these files outside the session folder (check.warning says so): never
+    // announce a location that is not actually where they ended up.
+    const message = check.warning ? `${done} ${warningNote}`.trimEnd() : `${done} ${warningNote}Saved to ${folder}`;
+    await announce(true, "pointcast", message);
   }
 }
 

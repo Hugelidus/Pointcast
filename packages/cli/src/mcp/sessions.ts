@@ -25,7 +25,7 @@ export interface SessionSummary {
  */
 export async function listSessions(options: ResolveSessionsBaseOptions, limit?: number): Promise<SessionSummary[]> {
   const base = resolveSessionsBase(options);
-  const dirs = await listSessionDirs(base);
+  const { dirs } = await listSessionDirs(base);
   const summaries: SessionSummary[] = [];
   for (const dir of limit === undefined ? dirs : dirs.slice(0, limit)) {
     const session = await readSessionFile(dir).catch(() => undefined);
@@ -41,6 +41,13 @@ export async function listSessions(options: ResolveSessionsBaseOptions, limit?: 
   return summaries;
 }
 
+export interface ResolvedSessionDirById {
+  dir: string;
+  /** Newer folders with no session.json that "latest" skipped (skippedNewerSessionsNote); always
+   * empty for an explicit id, which is never checked against the folder listing. */
+  skippedNewer: string[];
+}
+
 /**
  * Resolves "latest" the same way `pointcast process` does; an explicit id is joined onto the
  * base. The id comes from a coding agent, which text captured from a web page could steer, so it
@@ -50,16 +57,16 @@ export async function listSessions(options: ResolveSessionsBaseOptions, limit?: 
 export async function resolveSessionDirById(
   options: ResolveSessionsBaseOptions,
   id: string,
-): Promise<string> {
+): Promise<ResolvedSessionDirById> {
   const base = resolveSessionsBase(options);
   if (id === "latest") {
-    const dirs = await listSessionDirs(base);
-    return dirs[0]!;
+    const { dirs, skippedNewer } = await listSessionDirs(base);
+    return { dir: dirs[0]!, skippedNewer };
   }
   if (id === "" || id === "." || id === ".." || /[\\/]/.test(id) || id !== path.basename(id)) {
     throw new CliError(`"${id}" is not a session id: pass a folder name from list_sessions, or "latest".`);
   }
-  return path.join(base, id);
+  return { dir: path.join(base, id), skippedNewer: [] };
 }
 
 export interface GetSessionResult {

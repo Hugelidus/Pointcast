@@ -1,5 +1,5 @@
 import { projectRelativePath, type ElementInfo, type SourceRef } from "@pointcast/core";
-import { requestComponent } from "./component-bridge";
+import { requestFrameworkInfo } from "./component-bridge";
 import { composedParent, isShadowRoot } from "./dom";
 import { isGeneratedId } from "./noise";
 import { DEFAULT_DESCRIBE_OPTIONS, type DescribeOptions } from "./options";
@@ -319,8 +319,9 @@ function redactPersonal(info: ElementInfo): ElementInfo {
 
 /**
  * Everything the session keeps about one element: grep keys for the agent (text, label, hint,
- * context, path, source, component) and a selector for machines (D3). Already sanitized (D8):
- * sensitive elements keep tag, selector, path and label, with empty text and redacted html.
+ * context, path, source, component, renderedBy) and a selector for machines (D3). Already
+ * sanitized (D8): sensitive elements keep tag, selector, path and label, with empty text and
+ * redacted html.
  */
 export function describeElement(el: Element, options: Partial<DescribeOptions> = {}): ElementInfo {
   const settings: DescribeOptions = { ...DEFAULT_DESCRIBE_OPTIONS, ...options };
@@ -334,8 +335,8 @@ export function describeElement(el: Element, options: Partial<DescribeOptions> =
     sensitiveAttribute: settings.sensitiveAttribute,
   });
   const source = findSource(el, settings.sourceAttributes);
-  // Names and file positions only (component-bridge.ts), so it is kept for sensitive elements too.
-  const component = requestComponent(el);
+  // Names and file positions only (component-bridge.ts), so they are kept for sensitive elements too.
+  const { component, renderedBy } = requestFrameworkInfo(el);
 
   const info: ElementInfo = {
     tag: el.localName,
@@ -350,6 +351,7 @@ export function describeElement(el: Element, options: Partial<DescribeOptions> =
     html: sanitizeHtml(el, settings),
     ...(source !== undefined ? { source } : {}),
     ...(component !== undefined ? { component } : {}),
+    ...(renderedBy !== undefined ? { renderedBy } : {}),
     ...(sensitive ? { sensitive: true } : {}),
   };
   return settings.redactPersonalData ? redactPersonal(info) : info;

@@ -59,6 +59,13 @@ function assertElement(value: unknown, at: string): asserts value is ElementInfo
   if (el["context"] !== undefined && string(el["context"], `${at}.context`).length > 60) {
     throw new Error(`${at}.context: longer than 60 characters`);
   }
+  if (el["renderedBy"] !== undefined) {
+    const frames = el["renderedBy"];
+    if (!Array.isArray(frames) || frames.length === 0 || frames.length > 3) {
+      throw new Error(`${at}.renderedBy: expected 1 to 3 frames`);
+    }
+    frames.forEach((frame, i) => string(object(frame, `${at}.renderedBy[${i}]`)["file"], `${at}.renderedBy[${i}].file`));
+  }
 }
 
 function object(value: unknown, at: string): Record<string, unknown> {

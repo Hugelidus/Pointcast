@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CapturedEventDraft } from "@pointcast/core";
 import type { ProcessingOptions, RecorderStopResult, RecorderUndoResult } from "../messages";
+import type { LiveTranscription } from "./live-transcription";
 import type { ProcessingJob } from "./session-processor";
 
 const T0 = 1_790_000_000_000;
@@ -113,7 +114,7 @@ describe("Recorder stop", () => {
 
   it("answers once the audio is decoded, and hands the session over for processing", async () => {
     const { recorder, jobs } = await recordOneEvent();
-    expect(await stop(recorder)).toEqual({ ok: true, sessionId: "2026-09-26_18-30-05", durationMs: 4000, eventCount: 1 });
+    expect(await stop(recorder)).toEqual({ ok: true, sessionId: "2026-09-26_18-30-05", durationMs: 4000, pendingMs: 4000, eventCount: 1 });
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({
       sessionId: "2026-09-26_18-30-05",
@@ -151,6 +152,38 @@ describe("Recorder stop", () => {
     expect(second).toEqual(first);
     expect(audio.decodeRecording).toHaveBeenCalledTimes(1);
     expect(jobs).toHaveLength(1);
+  });
+
+  it("starts live transcription at Record in the chosen language, and hands it over at Stop", async () => {
+    const live = { pendingMs: vi.fn(() => 1_000), cancel: vi.fn() };
+    const startLive = vi.fn(() => live as unknown as LiveTranscription);
+    const jobs: ProcessingJob[] = [];
+    const recorder = new Recorder((job) => jobs.push(job), startLive);
+    await recorder.handle({ to: "offscreen", type: "recorder-start", language: "es" });
+    expect(startLive).toHaveBeenCalledWith(expect.objectContaining({ t0: T0 }), "es");
+
+    // Only the audio live transcription has not done yet is left to wait for.
+    expect(await stop(recorder)).toMatchObject({ ok: true, durationMs: 4000, pendingMs: 1_000 });
+    expect(live.pendingMs).toHaveBeenCalledWith(4000);
+    expect(jobs[0]?.live).toBe(live);
+  });
+
+  it("still records when live transcription cannot start, and frees it when the recording is lost", async () => {
+    const jobs: ProcessingJob[] = [];
+    const broken = new Recorder((job) => jobs.push(job), () => {
+      throw new Error("no Worker");
+    });
+    expect(await broken.handle({ to: "offscreen", type: "recorder-start" })).toMatchObject({ ok: true });
+    expect(await stop(broken)).toMatchObject({ ok: true, pendingMs: 4000 });
+    expect(jobs[0]?.live).toBeUndefined();
+
+    const live = { pendingMs: () => 0, cancel: vi.fn() };
+    const recorder = new Recorder(() => undefined, () => live as unknown as LiveTranscription);
+    await recorder.handle({ to: "offscreen", type: "recorder-start" });
+    microphone.stop = async () => Promise.reject(new Error("recorder error"));
+    expect(await stop(recorder)).toMatchObject({ ok: false });
+    expect(live.cancel).toHaveBeenCalled();
+    microphone.stop = async () => new Blob(["webm bytes"], { type: "audio/webm" });
   });
 
   it("refuses to stop when nothing was ever recorded", async () => {

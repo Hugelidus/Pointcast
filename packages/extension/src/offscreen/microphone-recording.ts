@@ -20,6 +20,7 @@ export class MicrophoneRecording {
   /** Date.now() at the recorder's start event: the moment of audio sample 0 (D6). */
   readonly t0: number;
   readonly #recorder: MediaRecorder;
+  readonly #chunks: Blob[];
   /** Settles once, when the recorder stops for any reason, with everything recorded. */
   readonly #stopped: Promise<Blob>;
   #stopRequested = false;
@@ -27,6 +28,7 @@ export class MicrophoneRecording {
 
   private constructor(recorder: MediaRecorder, stopped: Promise<number>, chunks: Blob[], t0: number) {
     this.#recorder = recorder;
+    this.#chunks = chunks;
     this.t0 = t0;
     this.#stopped = stopped.then((endedAt) => {
       // Stopped without a Stop press: the microphone went away (unplugged, OS privacy
@@ -76,6 +78,14 @@ export class MicrophoneRecording {
   /** Date.now() when the recorder stopped by itself, before any Stop press; undefined otherwise. */
   get endedEarlyAt(): number | undefined {
     return this.#endedEarlyAt;
+  }
+
+  /**
+   * Everything recorded up to the last 1 s chunk, as a WebM stream that decodes like the whole
+   * recording does (its first chunk carries the header), for live transcription.
+   */
+  recordedSoFar(): Blob {
+    return new Blob(this.#chunks, { type: this.#recorder.mimeType });
   }
 
   /** Stops recording (if it has not stopped already), releases the microphone and returns the recording. */

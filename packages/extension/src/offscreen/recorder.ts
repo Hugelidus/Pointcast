@@ -13,12 +13,17 @@ import { decodeRecording, samplesDurationMs } from "./audio";
 import { EventLog } from "./event-log";
 import { summarizeEvent } from "./event-summary";
 import { MicrophoneDeniedError, MicrophoneRecording } from "./microphone-recording";
+import type { LiveTranscription } from "./live-transcription";
 import type { ProcessingJob } from "./session-processor";
 
 interface ActiveSession {
   recording: MicrophoneRecording;
   log: EventLog;
+  live: LiveTranscription | undefined;
 }
+
+/** Starts transcribing a recording while it is made (offscreen/live-transcription.ts). */
+export type StartLive = (recording: MicrophoneRecording, language: string | undefined) => LiveTranscription;
 
 /**
  * The recorder that lives in the offscreen document. Unlike the service worker, this document
@@ -37,14 +42,18 @@ export class Recorder {
    */
   #lastStop: Promise<RecorderStopResult> | null = null;
 
-  constructor(private readonly startProcessing: (job: ProcessingJob) => void) {}
+  constructor(
+    private readonly startProcessing: (job: ProcessingJob) => void,
+    /** Undefined: transcribe only after Stop. */
+    private readonly startLive?: StartLive,
+  ) {}
 
   handle(
     message: OffscreenMessage,
   ): Promise<RecorderStartResult | RecorderStopResult | CaptureEventResult | RecorderUndoResult> {
     switch (message.type) {
       case "recorder-start":
-        return this.#start();
+        return this.#start(message.language);
       case "recorder-stop":
         return this.#stop(message.extensionVersion, message.sessionId, message.options);
       case "capture-event":
@@ -54,11 +63,11 @@ export class Recorder {
     }
   }
 
-  async #start(): Promise<RecorderStartResult> {
+  async #start(language: string | undefined): Promise<RecorderStartResult> {
     if (this.#active) return { ok: false, reason: "error", error: "Already recording" };
     try {
       const recording = await MicrophoneRecording.start();
-      this.#active = { recording, log: new EventLog(recording.t0) };
+      this.#active = { recording, log: new EventLog(recording.t0), live: this.#startLive(recording, language) };
       this.#lastStop = null;
       return { ok: true, t0: recording.t0 };
     } catch (error) {
@@ -81,12 +90,13 @@ export class Recorder {
     active: ActiveSession,
     { extensionVersion, sessionId, options }: { extensionVersion: string; sessionId: string; options: ProcessingOptions },
   ): Promise<RecorderStopResult> {
-    const { recording, log } = active;
+    const { recording, log, live } = active;
     const stoppedAt = Date.now();
     let compressed: Blob;
     try {
       compressed = await recording.stop();
     } catch (error) {
+      live?.cancel();
       return { ok: false, error: `Could not save the recording: ${errorMessage(error)}` };
     }
     const warnings: string[] = [];
@@ -110,7 +120,9 @@ export class Recorder {
     }
 
     const events = log.events;
+    const durationMs = audio.decoded ? samplesDurationMs(audio.samples) : audio.durationMs;
     this.startProcessing({
+      ...(live ? { live } : {}),
       sessionId,
       t0: recording.t0,
       events,
@@ -123,9 +135,20 @@ export class Recorder {
     return {
       ok: true,
       sessionId,
-      durationMs: audio.decoded ? samplesDurationMs(audio.samples) : audio.durationMs,
+      durationMs,
+      pendingMs: live ? live.pendingMs(durationMs) : durationMs,
       eventCount: events.length,
     };
+  }
+
+  /** Live transcription is only a speed-up: if it cannot start, Stop transcribes everything. */
+  #startLive(recording: MicrophoneRecording, language: string | undefined): LiveTranscription | undefined {
+    try {
+      return this.startLive?.(recording, language);
+    } catch (error) {
+      console.warn("[pointcast] live transcription could not start", error);
+      return undefined;
+    }
   }
 
   #capture(draft: CapturedEventDraft): CaptureEventResult {

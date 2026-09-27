@@ -76,10 +76,10 @@ const BASE_ID = formatSessionId(new Date(T0));
 
 const state = (): RecorderState => fake.storage.get("recorder") as RecorderState;
 
-function recorderStops(durationMs = 12_000): void {
+function recorderStops(durationMs = 12_000, pendingMs = durationMs): void {
   fake.sendMessage.mockImplementation(async (message) => {
     if (message.type !== "recorder-stop") return undefined;
-    return { ok: true, sessionId: message.sessionId, durationMs, eventCount: 2 } satisfies RecorderStopResult;
+    return { ok: true, sessionId: message.sessionId, durationMs, pendingMs, eventCount: 2 } satisfies RecorderStopResult;
   });
 }
 
@@ -107,7 +107,7 @@ const DONE: ProcessingResult = {
   copied: true,
   language: "es",
   audioMs: 12_000,
-  timings: { loadMs: 1_500, transcribeMs: 3_000 },
+  timings: { loadMs: 1_500, transcribeMs: 3_000, audioMs: 12_000 },
 };
 
 beforeEach(() => {
@@ -157,6 +157,19 @@ describe("stopRecording", () => {
     const { processing } = state();
     expect(processing?.stage).toBe("transcribing");
     expect((processing?.estimatedEnd ?? 0) - (processing?.startedAt ?? 0)).toBe(1_000 + 1_000 + 500 + 2_400);
+  });
+
+  it("estimates only the audio that live transcription has not done yet", async () => {
+    fake.local.set("processingStats", { speed: { loadMs: 1000, msPerAudioSecond: 200 }, modelReady: true });
+    fake.storage.set("recorder", { status: "recording", t0: T0 });
+    fake.offscreenOpen = true;
+    recorderStops(150_000, 10_000);
+    expect(await commands.stopRecording()).toEqual({ ok: true });
+
+    const { processing } = state();
+    // The popup still says how long the recording is; the wait is for the last 10 s only.
+    expect(processing?.audioMs).toBe(150_000);
+    expect((processing?.estimatedEnd ?? 0) - (processing?.startedAt ?? 0)).toBe(1_000 + 1_000 + 500 + 2_000);
   });
 
   it("picks a new folder when a session in the same second already used the id", async () => {
@@ -310,6 +323,13 @@ describe("abandonOverdueProcessing (the timeout alarm)", () => {
 });
 
 describe("startRecording", () => {
+  it("tells the recorder the language chosen in the popup, for live transcription", async () => {
+    fake.local.set("settings", { language: "es", keepAudio: false, notify: true });
+    fake.sendMessage.mockResolvedValue({ ok: true, t0: T0 });
+    expect(await commands.startRecording()).toEqual({ ok: true });
+    expect(fake.sendMessage).toHaveBeenCalledWith({ to: "offscreen", type: "recorder-start", language: "es" });
+  });
+
   it("reports recording only after every local tab was attached", async () => {
     fake.sendMessage.mockResolvedValue({ ok: true, t0: T0 });
     fake.attachToOpenTabs.mockImplementation(

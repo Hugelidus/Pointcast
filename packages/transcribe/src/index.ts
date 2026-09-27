@@ -20,3 +20,4 @@ export {
   type LanguageGuess,
 } from "./language";
 export { dropReemittedWords } from "./monotonic";
+export { findCut, joinSegments, MIN_SEGMENT_S, MAX_SEGMENT_S } from "./segments";

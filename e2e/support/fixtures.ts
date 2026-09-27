@@ -13,6 +13,8 @@ import { EXTENSION_DIR } from "./paths";
 export const HOST_RESOLVER_RULES = "MAP myapp.test 127.0.0.1, MAP not-local.example 127.0.0.1";
 
 interface Fixtures {
+  /** WAV the fake microphone plays in a loop; defaults to es-short (fake-audio.ts). */
+  microphoneFile: string | undefined;
   /** Temporary directory the browser downloads into; the real Downloads folder is never used. */
   downloadsDir: string;
   context: BrowserContext;
@@ -22,6 +24,8 @@ interface Fixtures {
 }
 
 export const test = base.extend<Fixtures>({
+  microphoneFile: [undefined, { option: true }],
+
   // Playwright's fixture API requires an object-destructuring first parameter.
   downloadsDir: async ({}, use) => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "pointcast-e2e-downloads-"));
@@ -29,7 +33,7 @@ export const test = base.extend<Fixtures>({
     rmSync(dir, { recursive: true, force: true });
   },
 
-  context: async ({ downloadsDir }, use) => {
+  context: async ({ downloadsDir, microphoneFile }, use) => {
     const tempDir = mkdtempSync(path.join(os.tmpdir(), "pointcast-e2e-profile-"));
     const userDataDir = path.join(tempDir, "profile");
     // The profile's own download folder is the temporary one (see useProfileDownloadFolder).
@@ -53,7 +57,7 @@ export const test = base.extend<Fixtures>({
         // Grant getUserMedia without a prompt and feed it a file instead of a real microphone.
         "--use-fake-ui-for-media-stream",
         "--use-fake-device-for-media-stream",
-        `--use-file-for-fake-audio-capture=${fakeMicrophoneFile(tempDir)}`,
+        `--use-file-for-fake-audio-capture=${microphoneFile ?? fakeMicrophoneFile(tempDir)}`,
         `--host-resolver-rules=${HOST_RESOLVER_RULES}`,
       ],
     });

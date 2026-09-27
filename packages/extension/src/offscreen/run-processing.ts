@@ -1,7 +1,16 @@
 import { MODEL_HOST, MODEL_PATH_TEMPLATE } from "../build-env";
 import { copyFromOffscreenDocument } from "../clipboard";
 import { sendMessage, type ProcessingResult } from "../messages";
-import { transcribeInWorker, transcriptionThreads } from "../transcriber/client";
+import {
+  liveTranscriptionThreads,
+  TranscriptionWorker,
+  transcribeInWorker,
+  transcriptionThreads,
+} from "../transcriber/client";
+import type { EngineConfig } from "../transcriber/protocol";
+import { decodeRecording } from "./audio";
+import { LiveTranscription } from "./live-transcription";
+import type { MicrophoneRecording } from "./microphone-recording";
 import { throttleProgress } from "../transcriber/throttle";
 import { processSession, type ProcessingJob } from "./session-processor";
 
@@ -23,6 +32,9 @@ export async function runProcessing(job: ProcessingJob): Promise<void> {
     // processing state now rather than at the service worker's timeout.
     const message = error instanceof Error ? error.message : String(error);
     result = { files: [], copied: false, audioMs: 0, error: `Processing failed unexpectedly: ${message}` };
+  } finally {
+    // Frees the live worker when nothing was transcribed (no audio); a no-op after finish().
+    job.live?.cancel();
   }
   await deliver(job.sessionId, result);
 }
@@ -32,24 +44,55 @@ async function processAndPublish(
   report: ReturnType<typeof throttleProgress>,
 ): Promise<ProcessingResult> {
   const processed = await processSession(job, {
-    transcribe: (samples, options) =>
-      transcribeInWorker(
+    transcribe: async (samples, options) => {
+      const { live } = job;
+      if (live) {
+        try {
+          return await live.finish(samples, { ...options, onProgress: report });
+        } catch (error) {
+          console.warn("[pointcast] live transcription failed; transcribing the whole recording", error);
+        }
+      }
+      return transcribeInWorker(
         {
           samples,
           ...(options.language ? { language: options.language } : {}),
           ...(options.fallbackLanguage ? { fallbackLanguage: options.fallbackLanguage } : {}),
-          threads: transcriptionThreads(navigator.hardwareConcurrency),
-          wasmPaths: new URL("/ort/", location.href).href,
-          ...(MODEL_HOST ? { remoteHost: MODEL_HOST } : {}),
-          ...(MODEL_PATH_TEMPLATE ? { remotePathTemplate: MODEL_PATH_TEMPLATE } : {}),
+          ...engineConfig(transcriptionThreads(navigator.hardwareConcurrency)),
         },
         { deadline: options.deadline, onProgress: report },
-      ),
+      );
+    },
     copy: copyFromOffscreenDocument,
   });
   return {
     ...processed,
     files: processed.files.map(({ fileName, blob }) => ({ fileName, url: URL.createObjectURL(blob) })),
+  };
+}
+
+/**
+ * Starts transcribing at Record (D1 note 2026-09-27, live transcription): the model loads now,
+ * and each finished piece of the recording is transcribed on at most 4 threads while the user keeps working.
+ */
+export function startLiveTranscription(recording: MicrophoneRecording, language: string | undefined): LiveTranscription {
+  const worker = new TranscriptionWorker(engineConfig(liveTranscriptionThreads(navigator.hardwareConcurrency)));
+  return new LiveTranscription(
+    {
+      worker,
+      audioSoFar: () => decodeRecording(recording.recordedSoFar()),
+      recordedMs: () => Date.now() - recording.t0,
+    },
+    language,
+  );
+}
+
+function engineConfig(threads: number): EngineConfig {
+  return {
+    threads,
+    wasmPaths: new URL("/ort/", location.href).href,
+    ...(MODEL_HOST ? { remoteHost: MODEL_HOST } : {}),
+    ...(MODEL_PATH_TEMPLATE ? { remotePathTemplate: MODEL_PATH_TEMPLATE } : {}),
   };
 }
 

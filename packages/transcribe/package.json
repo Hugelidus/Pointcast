@@ -5,7 +5,8 @@
   "description": "Local Whisper transcription (transformers.js) shared by the pointcast CLI (Node) and extension (browser worker).",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./segments": "./src/segments.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

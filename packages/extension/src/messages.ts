@@ -93,12 +93,16 @@ export interface ProcessingResult {
   /** Worked, with something the user should know (audio problems, a language fallback, no copy). */
   warning?: string;
   audioMs: number;
-  /** Measured by the worker, for the next time estimate (processing/stats.ts). */
-  timings?: { loadMs: number; transcribeMs: number };
+  /**
+   * Measured by the worker, for the next time estimate (processing/stats.ts). `audioMs` is the
+   * audio transcribed in `transcribeMs`: only the last piece when live transcription did the rest.
+   */
+  timings?: { loadMs: number; transcribeMs: number; audioMs: number };
 }
 
 export type OffscreenMessage =
-  | { to: "offscreen"; type: "recorder-start" }
+  /** `language`: the popup's choice at Record, for live transcription; undefined means detect it. */
+  | { to: "offscreen"; type: "recorder-start"; language?: string }
   /**
    * extensionVersion travels with the message: offscreen documents cannot read the manifest.
    * sessionId is chosen by the service worker, which can check the downloads history for a
@@ -126,7 +130,8 @@ export type RecorderStartResult =
  * event short: transcribing an hour of audio takes longer than Chrome lets one event run.
  */
 export type RecorderStopResult =
-  | { ok: true; sessionId: string; durationMs: number; eventCount: number }
+  /** `pendingMs`: audio not transcribed yet (live transcription did the rest), for the estimate. */
+  | { ok: true; sessionId: string; durationMs: number; pendingMs: number; eventCount: number }
   | { ok: false; error: string };
 
 /**

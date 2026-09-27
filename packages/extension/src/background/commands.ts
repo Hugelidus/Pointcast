@@ -125,7 +125,14 @@ export async function startRecording(): Promise<CommandResult> {
   const attaching = attachToOpenTabs();
   try {
     await ensureOffscreenDocument();
-    const result = await withTimeout(sendMessage({ to: "offscreen", type: "recorder-start" }), START_TIMEOUT_MS, "start");
+    // The language goes along so the recording can be transcribed while it is made
+    // (D1 note 2026-09-27, live transcription).
+    const language = chosenLanguage(await readSettings());
+    const result = await withTimeout(
+      sendMessage({ to: "offscreen", type: "recorder-start", ...(language ? { language } : {}) }),
+      START_TIMEOUT_MS,
+      "start",
+    );
     if (!result) throw new Error("The recorder did not answer.");
     if (!result.ok) {
       await closeOffscreenDocument();
@@ -220,15 +227,15 @@ async function askRecorderToStop(state: RecorderState): Promise<CommandResult> {
     if (current.status === "stopping" && current.sessionId === result.sessionId && current.processing) {
       const stats = await readStats();
       const { startedAt, firstRun } = current.processing;
-      const audioMs = result.durationMs;
       await setState({
         ...current,
         status: "processing",
         processing: {
           ...current.processing,
-          audioMs,
+          audioMs: result.durationMs,
           stage: firstRun ? "downloading-model" : "transcribing",
-          estimatedEnd: startedAt + processingEstimateMs(audioMs, stats.speed, firstRun),
+          // Only the audio live transcription has not done yet is left to wait for.
+          estimatedEnd: startedAt + processingEstimateMs(result.pendingMs, stats.speed, firstRun),
         },
       });
     }
@@ -298,7 +305,7 @@ export async function finishProcessing(sessionId: string, result: ProcessingResu
   if (result.markdown !== undefined) await writeLastMarkdown(result.markdown);
   if (result.timings) {
     const stats = await readStats();
-    await writeStats(learnFromRun(stats, { audioMs: result.audioMs, ...result.timings }, result.language));
+    await writeStats(learnFromRun(stats, result.timings, result.language));
   }
   await setState({
     ...state,

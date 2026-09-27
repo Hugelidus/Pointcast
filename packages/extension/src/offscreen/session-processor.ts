@@ -3,6 +3,7 @@ import type { ProcessingOptions, ProcessingResult } from "../messages";
 import { languageName } from "../processing/settings";
 import type { TranscribeDone } from "../transcriber/protocol";
 import { samplesDurationMs, wavBlob } from "./audio";
+import type { LiveTranscription } from "./live-transcription";
 import {
   AUDIO_FILE,
   MARKDOWN_FILE_NAME,
@@ -14,6 +15,8 @@ import {
 
 /** Everything the recorder hands over when it stops; the rest happens here. */
 export interface ProcessingJob {
+  /** Transcription already under way since Record; finished or abandoned by the caller. */
+  live?: LiveTranscription;
   sessionId: string;
   t0: number;
   events: readonly CapturedEvent[];
@@ -131,7 +134,7 @@ export async function processSession(job: ProcessingJob, deps: ProcessorDeps): P
     ...(words.language ? { language: words.language } : {}),
     ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
     audioMs,
-    ...(samples.length > 0 ? { timings: { loadMs: done.loadMs, transcribeMs: done.transcribeMs } } : {}),
+    ...(samples.length > 0 ? { timings: { loadMs: done.loadMs, transcribeMs: done.transcribeMs, audioMs: done.audioMs ?? audioMs } } : {}),
   };
 }
 

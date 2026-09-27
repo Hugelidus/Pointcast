@@ -2,13 +2,15 @@
 
 **Narrate UI changes while you point. Your coding agent gets the exact elements.**
 
-> 🚧 Early development, built in public. Nothing to install yet — see the [Phase 1 plan](docs/plan-phase-1.md).
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+> 🎬 **Demo GIF goes here** — 25 s: record → talk + point → stop → paste into an agent. Storyboard: [docs/launch/demo-script.md](docs/launch/demo-script.md).
 
 ## The problem
 
 "Make *this* sortable and move *this* next to *that*" is how we think about UI changes, but a coding agent can't see what "this" is. A screen recording doesn't help much either: the agent needs the DOM element and the source file behind it.
 
-## How it will work
+## How it works
 
 1. Press **Record** in the browser extension and talk while you use your app on `localhost`.
 2. **Alt+click** or select text on whatever you're talking about.
@@ -31,28 +33,82 @@
   - in: `main › section#orders › button#export-btn`
 ```
 
-   `pointcast process --format classic` renders the older layout instead: the whole transcript with inline markers and an appendix per element, for checking a recording against its timeline. Why requests is the default: [evaluation, 2026-09-27](docs/eval/results-2026-09-27.md).
-
 4. Paste it into Claude Code, Cursor or any agent.
 
-## Principles
+## Why
 
-- **Local-first** — audio and transcription stay on your machine by default.
-- **Private by default** — never captures password or sensitive fields; runs on local dev hosts, and on other sites only when you enable them one by one (with personal data redacted).
-- **Token-lean** — structured trimming instead of HTML dumps.
-- **Framework-agnostic** — works with any stack; shows `file:line` when your dev build exposes source locations.
+We tested this instead of assuming it: an evaluation on three real admin dashboards (React, Vue, Svelte) gave a coding agent the same request as plain narration, or as pointcast's spec. Pointing raised accuracy from 78 % to 89 % on identifying the right element, exactly where narration alone is ambiguous — two "Export" buttons, two identical cards, a shared `Button` component. Full numbers, failure cases and limits: [docs/eval](docs/eval/results-2026-09-27.md).
+
+A careful, deliberately written request is still more accurate (96 %) and cheaper in tokens — pointcast doesn't replace precise writing, it replaces having to write precisely while you'd rather just point and talk.
+
+## How it compares
+
+|  | pointcast | [MCP Pointer](https://github.com/etsd-tech/mcp-pointer) | [react-grab](https://github.com/nikhilbadyal/react-grab) | MarkuprPlus |
+|---|---|---|---|---|
+| Captures | DOM element + narration | DOM element only | DOM element only | screen pixels + narration |
+| Narration | yes (local Whisper) | no | no | yes |
+| Multiple elements over time | yes, one spec per recording | one at a time | one at a time | tied to a screenshot |
+| Source location | when your dev build exposes it | — | React fiber only | — |
+| Audio leaves your machine | no (local by default) | n/a | n/a | depends on provider |
+| Works with | any framework | any | React only | any |
+
+pointcast's angle: DOM-level precision **and** narration **and** many elements per session, so one recording covers a whole list of changes instead of one element at a time.
+
+## Install
+
+**Option A — load the built extension (available now).**
+
+1. Download `pointcast-extension.zip` from [Releases](../../releases) (or build it yourself, see below) and unzip it.
+2. In Chrome, open `chrome://extensions`, turn on *Developer mode*, choose *Load unpacked* and pick the unzipped folder.
+
+**Option B — Chrome Web Store listing (coming soon).** Draft listing: [docs/launch/chrome-web-store.md](docs/launch/chrome-web-store.md).
+
+The CLI and MCP server are optional, for re-processing sessions or letting an agent fetch the latest recording itself:
+
+```bash
+npx pointcast process            # re-render the latest session after a fusion/rendering change
+npx pointcast mcp                # MCP server: list_sessions, get_session, get_element
+```
+
+pointcast runs on `localhost`, `127.0.0.1`, `[::1]`, `*.localhost` and `*.test` out of the box. For any other site (staging, a preview deployment), open the popup there and press **Enable on `<host>`** — Chrome asks for access to that host only.
+
+## Privacy
+
+- **Local-first.** Audio and transcription stay on your machine by default (transformers.js/Whisper in the browser). No account, no server, no API key needed.
+- **Off by default everywhere but local dev hosts.** Any other site needs an explicit, per-host opt-in; the extension never asks for "all sites".
+- **Sensitive fields are never captured**: password fields, `autocomplete=current-password|new-password|one-time-code|cc-*`, or anything marked `data-sensitive`. On a site you've enabled, text that looks like personal data (emails, phone numbers, tokens in URLs) is redacted too.
+- **Allowlist, not blocklist.** Only a fixed set of HTML attributes is ever captured; anything unforeseen is excluded by default.
+- **A plain click never fires while pointcast is on.** Only Alt+click and text selection are captured; every other click reaches your app exactly as if the extension weren't there.
+
+Full rationale and the canary test that verifies it: [docs/decisions.md](docs/decisions.md#d8-privacy).
+
+## FAQ
+
+**Does this send my voice or my app's data anywhere?** No, by default. Transcription runs in the browser with a local Whisper model (`Xenova/whisper-base`, ~291 MB, downloaded once). An optional `--engine openai` in the CLI can send audio to an OpenAI-compatible endpoint if you explicitly choose to.
+
+**Does it work with my framework?** Yes — element capture is framework-agnostic (readable path, selector, HTML). Component name and `file:line` show up when your dev build exposes them (React/Vue/Svelte dev builds today); Phase 2 adds more.
+
+**What if I point at the wrong element?** Popup → **Undo last gesture**, or **Alt+Shift+U**. The element flashes grey and the pill confirms what was removed.
+
+**Does Alt+click break my app?** No — the click is cancelled before it reaches the page, so Alt+click on "Delete" never deletes. Every other click passes through untouched.
+
+**How accurate is the transcription?** ~93 % word accuracy on Spanish test recordings, word timing within ~165 ms (median) of ground truth. See [docs/decisions.md § D1](docs/decisions.md#d1-transcription--whisper-via-transformersjs-locally).
+
+**Firefox?** Not yet — Phase 1 targets Chrome MV3. Contributions welcome.
+
+**Is this affiliated with Anthropic, Cursor, or any agent vendor?** No. pointcast is an independent, MIT-licensed, framework-agnostic tool; it happens to be very useful with coding agents.
 
 ## Roadmap
 
-- **Phase 1** — extension records audio + pointed elements, transcribes in the browser and copies the Markdown; the CLI re-processes sessions.
+- **Phase 1** (current) — extension records audio + pointed elements, transcribes in the browser and copies the Markdown; the CLI re-processes sessions; MCP server for agents to fetch the latest recording.
 - **Phase 2** — source locations (`file:line`) from existing dev plugins, plus our own injectors where none exist.
-- **Phase 3** — an MCP server so agents can fetch the latest recording.
+- **Phase 3** — Chrome Web Store listing; broader framework support; Firefox.
 
 Design decisions and their rationale: [docs/decisions.md](docs/decisions.md).
 
 ## Try it locally
 
-Nothing is published yet, but the whole loop runs from this repository (Chrome, and Node ≥ 22.12 with pnpm to build it).
+The whole loop runs from this repository (Chrome, and Node ≥ 22.12 with pnpm to build it).
 
 1. **Build and load the extension.** Run `pnpm install`, then `pnpm build`. In Chrome, open `chrome://extensions`, turn on *Developer mode*, choose *Load unpacked* and pick `packages/extension/.output/chrome-mv3`.
 2. **Open an app on a local host.** `pnpm playground` serves test pages on http://localhost:5500. pointcast runs on `localhost`, `127.0.0.1`, `[::1]`, `*.localhost` and `*.test`, on any port. For any other site (a staging server, a preview deployment), open the popup there and press **Enable on `<host>`**: Chrome asks for access to that host only, and on such sites text that looks like personal data (emails, phone numbers…) is redacted. **Remove `<host>`** turns it off again.
@@ -63,6 +119,8 @@ Nothing is published yet, but the whole loop runs from this repository (Chrome, 
 The popup's **Settings**: the spoken **Language** (*Auto-detect* by default; when detection is unsure, pointcast uses the language of your previous session, or its best guess, and says so), **Keep audio** (also saves `audio.wav`), and **Notify when done**. When something goes wrong, the popup says what happened, and the session is still saved with its audio so the CLI can finish it.
 
 **The CLI is optional.** `pnpm pointcast process` re-renders the latest session (or `pnpm pointcast process <session-dir>`) after a change to fusion or rendering, reusing `words.json`. With the audio it can transcribe again (`--force`, `--language es`) or use an OpenAI-compatible endpoint (`--engine openai`), and Node is faster than the browser on slow machines. If Chrome saves downloads somewhere other than your Downloads folder, pass `--dir <that folder>/pointcast` or set `POINTCAST_DIR`.
+
+**The MCP server is optional.** `pnpm pointcast mcp` starts a read-only MCP server (`list_sessions`, `get_session`, `get_element`) so an agent can fetch your latest recording itself instead of you pasting it.
 
 ## Development
 
@@ -76,6 +134,7 @@ pnpm playground    # test pages on http://localhost:5500
 
 pnpm dev           # opens Chrome with the extension; reloads it when you edit the code (WXT)
 pnpm build         # production build in packages/extension/.output/chrome-mv3
+pnpm zip           # packaged extension zip for loading or distribution (packages/extension/.output/)
 pnpm e2e           # builds the e2e flavor (.output/chrome-mv3-e2e), then runs it in headless Chromium (Playwright)
 ```
 
@@ -86,6 +145,7 @@ pnpm pointcast transcribe <session-dir | file.wav> [--language es]   # writes wo
 pnpm pointcast process [session-dir] [--language es] [--force]      # writes session.md
 pnpm pointcast process [session-dir] --format classic                # transcript + appendix layout
 pnpm -s pointcast process <session-dir> --stdout > spec.md          # -s keeps pnpm's banner out of stdout
+pnpm pointcast mcp                                                   # MCP server for agents
 pnpm pointcast --help                                                # every option
 ```
 
@@ -94,6 +154,10 @@ pnpm pointcast --help                                                # every opt
 `pnpm e2e` never downloads the model, touches the real clipboard or shows notifications: the e2e build records the clipboard and notifications instead, and the harness serves `Xenova/whisper-base` from transformers.js' cache in `node_modules` (filled by the CLI's first transcription, or once with `node scripts/download-model.mjs`).
 
 Slow tests that run the real model: `POINTCAST_SLOW=1 pnpm vitest run packages/cli/src/process/run.slow.test.ts packages/cli/src/transcribe/local.slow.test.ts`. Model benchmark: `cd packages/cli && ./node_modules/.bin/tsx ../../scripts/bench/transcribe.ts` (results in `scripts/bench/results.json`).
+
+## Contributing
+
+Bug reports, feature ideas and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

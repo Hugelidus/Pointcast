@@ -3,6 +3,14 @@
 // gesture at the start of its word on the running app, presses Stop and collects the session.
 //
 //   node dev/eval/record.mjs <app> [--extension <dir>]
+//   node dev/eval/record.mjs --scenario <dir> --url <base-url> [--out <dir>] [--extension <dir>]
+//
+// The second form records a scenario kept outside the repo (a private app, say) against a dev
+// server that is already running: <dir> holds scenario.json + narration.wav + narration.words.json,
+// and nothing of it is copied into the repo (the session goes to --out, default <dir>/session).
+//
+// A gesture may carry "navigate": a path (usually "#/route") opened shortly before its word, so
+// one narration can walk through several pages. A scenario may set "viewport".
 //
 // Output: dev/eval/.runs/sessions/<app>/ with the extension's files (session.json, words.json,
 // session.md, audio.wav), clipboard.md (what the extension copied) and gestures.json (planned vs
@@ -21,13 +29,19 @@ import { chromium } from "@playwright/test";
 import { REPO_ROOT, RUNS_DIR, appByName, killTree, lowerPriority, readScenario, startDevServer } from "./lib/apps.mjs";
 import { readNarration, scheduleGestures } from "./lib/narration.mjs";
 
-const [appName, ...rest] = process.argv.slice(2);
-if (!appName) {
-  console.error("usage: node dev/eval/record.mjs <app> [--extension <dir>]");
+const argv = process.argv.slice(2);
+const option = (/** @type {string} */ name) => {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+};
+const SCENARIO_DIR = option("--scenario") && path.resolve(option("--scenario"));
+const BASE_URL = option("--url")?.replace(/\/+$/, "");
+const appName = SCENARIO_DIR ? path.basename(SCENARIO_DIR) : argv[0];
+if (!appName || appName.startsWith("--") || (SCENARIO_DIR && !BASE_URL)) {
+  console.error("usage: node dev/eval/record.mjs <app> [--extension <dir>]\n       node dev/eval/record.mjs --scenario <dir> --url <base-url> [--out <dir>] [--extension <dir>]");
   process.exit(1);
 }
-const flag = rest.indexOf("--extension");
-const EXTENSION_DIR = flag >= 0 ? path.resolve(rest[flag + 1]) : path.join(REPO_ROOT, "packages", "extension", ".output", "chrome-mv3-e2e");
+const EXTENSION_DIR = option("--extension") ? path.resolve(option("--extension")) : path.join(REPO_ROOT, "packages", "extension", ".output", "chrome-mv3-e2e");
 // The e2e build fetches the model from here (packages/extension/.env.e2e).
 const MODEL_PORT = 5541;
 const MODEL_ID = "Xenova/whisper-base";
@@ -36,21 +50,27 @@ const TOGGLE = "#toggle";
 const INDICATOR = "[data-pointcast-ui] .rec";
 /** Stop → Markdown: model load in a fresh profile + Whisper on ~35 s of audio, on a busy machine. */
 const PROCESSING_TIMEOUT_MS = 180_000;
+/** A gesture's "navigate" opens its page this long before its word, as a person would, not right after the previous gesture. */
+const NAVIGATE_LEAD_MS = 2000;
+/** A page opened by a gesture's "navigate" gets this long to show the gesture's element. */
+const NAVIGATE_TIMEOUT_MS = 15_000;
 /** A gesture needs this long before its word to scroll and measure its element. */
 const MIN_LEAD_MS = 150;
 
-const app = appByName(appName);
-const scenario = readScenario(appName);
-const narration = readNarration(appName);
+const scenario = SCENARIO_DIR ? JSON.parse(readFileSync(path.join(SCENARIO_DIR, "scenario.json"), "utf8")) : readScenario(appName);
+const narration = readNarration(SCENARIO_DIR ?? appName);
 const gestures = scheduleGestures(scenario.gestures, narration.words);
-const outDir = path.join(RUNS_DIR, "sessions", appName);
+const outDir = SCENARIO_DIR ? path.resolve(option("--out") ?? path.join(SCENARIO_DIR, "session")) : path.join(RUNS_DIR, "sessions", appName);
+const viewport = scenario.viewport ?? { width: 1440, height: 900 };
+// Whisper's time grows with the audio: ~35 s fit in the base timeout, longer narrations get more.
+const processingTimeoutMs = Math.max(PROCESSING_TIMEOUT_MS, 4 * wavDurationMs(narration.wav));
 if (!existsSync(path.join(EXTENSION_DIR, "manifest.json"))) throw new Error(`no extension build at ${EXTENSION_DIR}`);
 
 const cleanup = [];
 try {
   cleanup.push(serveModel());
-  const server = await startDevServer(app);
-  cleanup.push(server.stop);
+  const server = BASE_URL ? { url: BASE_URL } : await startDevServer(appByName(appName));
+  if (server.stop) cleanup.push(server.stop);
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "pointcast-eval-"));
   cleanup.push(() => rmSync(tempDir, { recursive: true, force: true }));
   const downloadsDir = path.join(tempDir, "downloads");
@@ -68,14 +88,14 @@ try {
   });
 
   const page = await context.newPage();
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize(viewport);
   await page.goto(`${server.url}${scenario.startPath ?? "/"}`, { waitUntil: "networkidle" });
 
   const t0 = await start(popup);
   await page.bringToFront();
   await page.locator(INDICATOR).waitFor({ state: "visible", timeout: 15_000 });
   const performed = [];
-  for (const g of gestures) performed.push(await perform(page, g, t0));
+  for (const g of gestures) performed.push(await perform(page, g, t0, server.url));
 
   // The fake microphone loops the WAV: stop right after one full play-through.
   await sleepUntil(t0 + wavDurationMs(narration.wav) + 300);
@@ -122,7 +142,7 @@ async function launch(tempDir, downloadsDir) {
     headless: true,
     acceptDownloads: true,
     downloadsPath: downloadsDir,
-    viewport: { width: 1440, height: 900 },
+    viewport,
     args: [
       `--disable-extensions-except=${EXTENSION_DIR}`,
       `--load-extension=${EXTENSION_DIR}`,
@@ -178,19 +198,26 @@ async function stop(popup) {
   // A background tab gets no animation frames and the click would wait for them.
   await popup.bringToFront();
   await popup.locator(TOGGLE).click();
-  const state = await waitForStatus(popup, "idle", PROCESSING_TIMEOUT_MS);
+  const state = await waitForStatus(popup, "idle", processingTimeoutMs);
   if (state.error) throw new Error(`the extension failed: ${JSON.stringify(state.error)}`);
   if (!state.lastSessionId) throw new Error("stopped without a saved session");
   return state.lastSessionId;
 }
 
 /**
- * Scrolls the element into view and measures it ahead of time, so the timed part is only the
- * press itself; then points (Alt+click at its center) or selects its text (drag across it).
+ * Opens the gesture's page first when it has "navigate". Scrolls the element into view and
+ * measures it ahead of time, so the timed part is only the press itself; then points (Alt+click
+ * at its center) or selects its text (drag across it).
  */
-async function perform(page, g, t0) {
+async function perform(page, g, t0, baseUrl) {
   const at = t0 + g.atMs;
   const target = page.locator(g.target).first();
+  if (g.navigate) {
+    // A hash route is a same-document navigation: the content script and the recording go on.
+    await sleepUntil(at - NAVIGATE_LEAD_MS);
+    await page.goto(`${baseUrl}${g.navigate}`, { waitUntil: "networkidle" });
+    await target.waitFor({ state: "visible", timeout: NAVIGATE_TIMEOUT_MS });
+  }
   await target.scrollIntoViewIfNeeded();
   const lead = at - Date.now();
   if (lead < MIN_LEAD_MS) console.warn(`late: "${g.word}" #${g.occurrence ?? 1} prepared only ${lead} ms before its word`);
@@ -240,7 +267,7 @@ async function collect(popup, downloadsDir, sessionId, performed) {
   writeFileSync(path.join(outDir, "gestures.json"), `${JSON.stringify(performed, null, 2)}\n`);
   const session = JSON.parse(readFileSync(path.join(outDir, "session.json"), "utf8"));
   console.log(`${appName}: session ${sessionId}, ${session.events.length} events (planned ${gestures.length}) -> ${outDir}`);
-  for (const p of performed) console.log(`  ${p.gesture} on "${p.word}": planned ${p.plannedMs} ms, pressed ${p.pressedMs} ms`);
+  for (const p of performed) console.log(`  ${p.gesture} on "${p.word}"${p.navigate ? ` after ${p.navigate}` : ""}: planned ${p.plannedMs} ms, pressed ${p.pressedMs} ms`);
 }
 
 /** Duration of a 16-bit mono PCM WAV (what dev/scripts/tts/generate.ps1 writes). */

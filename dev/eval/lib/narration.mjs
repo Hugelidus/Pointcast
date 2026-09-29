@@ -12,9 +12,9 @@ export function normalize(/** @type {string} */ word) {
     .toLowerCase();
 }
 
-/** narration.words.json written by dev/scripts/tts/generate.ps1 -ScriptJson. */
-export function readNarration(/** @type {string} */ app) {
-  const dir = path.join(SCENARIOS_DIR, app);
+/** narration.words.json written by dev/scripts/tts/generate.ps1 -ScriptJson (an app's scenario, or any folder given by absolute path). */
+export function readNarration(/** @type {string} */ appOrDir) {
+  const dir = path.isAbsolute(appOrDir) ? appOrDir : path.join(SCENARIOS_DIR, appOrDir);
   const words = JSON.parse(readFileSync(path.join(dir, "narration.words.json"), "utf8"));
   return { wav: path.join(dir, "narration.wav"), text: words.text, words: words.words };
 }
